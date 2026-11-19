@@ -1,4 +1,4 @@
-export type ShortcutBrand = "dynamic" | "sentinel" | "clickup" | "panel" | "propostas" | "cob" | "financeiro" | "placar";
+export type ShortcutBrand = "dynamic" | "sentinel" | "clickup" | "panel" | "propostas" | "cob" | "financeiro" | "placar" | "radar";
 
 export type Shortcut = {
   id: string;
@@ -31,6 +31,7 @@ export const BRAND_MARK: Record<ShortcutBrand, string> = {
   cob: "B",
   financeiro: "F",
   placar: "P",
+  radar: "R",
 };
 
 export const SHELVES: Shelf[] = [
@@ -88,6 +89,22 @@ export const SHELVES: Shelf[] = [
         host: "cob-hub / placar",
         brand: "placar",
         note: "entra com o seu login, a senha do time não abre",
+      },
+    ],
+  },
+  {
+    id: "comercial",
+    title: "Comercial",
+    hint: "Licitações abertas para a Colombo Media e a Asthros, atualizadas todo dia às 6h.",
+    items: [
+      {
+        id: "radar",
+        name: "Radar de Licitações",
+        what: "Editais abertos de agência e de site, com prazo, valor e o que o time decidiu disputar.",
+        url: "https://radar.srv1807772.hstgr.cloud",
+        host: "radar",
+        brand: "radar",
+        note: "entra com a senha do radar, não com a do hub",
       },
     ],
   },
