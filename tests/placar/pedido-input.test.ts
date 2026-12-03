@@ -28,6 +28,9 @@ test("mês inteiro não grava datas; meio mês grava", () => {
   assert.equal(ok(parsePedidoInput(body, ctx)).serviceFrom, null);
   const v = ok(parsePedidoInput({ ...body, full_month: false, service_from: "2027-01-05", service_to: "2027-01-20" }, ctx));
   assert.deepEqual([v.serviceFrom, v.serviceTo], ["2027-01-05", "2027-01-20"]);
+  // um dia só é intervalo válido (evento de um dia)
+  const one = ok(parsePedidoInput({ ...body, full_month: false, service_from: "2027-01-05", service_to: "2027-01-05" }, ctx));
+  assert.deepEqual([one.serviceFrom, one.serviceTo], ["2027-01-05", "2027-01-05"]);
   // corpo antigo, sem full_month, vale o mês inteiro
   const old = ok(parsePedidoInput({ wanted_value: "15", score: 8 }, ctx));
   assert.deepEqual([old.serviceFrom, old.serviceTo, old.wantedKind, old.outcome], [null, null, "result", null]);

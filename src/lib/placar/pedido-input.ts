@@ -121,7 +121,7 @@ export function parsePedidoInput(b: Record<string, unknown>, ctx: PedidoCtx): Pa
     if (!from || !to) return bad(`Diga de que dia a que dia vocês atendem em ${monthLabel(ctx.month)}.`);
     if (!isRealDate(from) || !isRealDate(to) || !from.startsWith(ctx.month) || !to.startsWith(ctx.month))
       return bad(`As datas precisam estar dentro de ${monthLabel(ctx.month)}.`);
-    if (from >= to) return bad("A data de início vem antes da data de fim.");
+    if (from > to) return bad("A data de início vem antes da data de fim.");
     serviceFrom = from;
     serviceTo = to;
   }
