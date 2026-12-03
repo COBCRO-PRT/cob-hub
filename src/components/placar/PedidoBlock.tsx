@@ -5,7 +5,7 @@ import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Field, Label, Notice } from "@/components/ui";
 import { fmtRead, type ClientLadder } from "@/lib/placar/degrau";
-import { budgetForGoal, ladderRate } from "@/lib/placar/regua";
+import { budgetForGoal, ladderRate, serviceDays } from "@/lib/placar/regua";
 import { metaText } from "@/lib/placar/score";
 import { monthLabel, nextMonth } from "@/lib/placar/pedido-shared";
 import type { BoardClient, PlacarPedido } from "@/lib/placar/types";
@@ -36,7 +36,8 @@ export function PedidoBlock({
   const wanted = pedido?.wanted_value ?? null;
   // Verba que a régua pediria para o número do cliente, pela mesma taxa da meta (alvo, +10% e teto de 50%).
   const r = ladder ? ladderRate(ladder, roas) : null;
-  const needed = wanted !== null && r ? budgetForGoal(wanted, r.rate) : null;
+  const business = pedido?.wanted_kind === "business";
+  const needed = !business && wanted !== null && r ? budgetForGoal(wanted, r.rate) : null;
 
   const [budget, setBudget] = useState(needed !== null ? String(needed) : "");
   const [answer, setAnswer] = useState(pedido?.answer ?? "");
@@ -69,6 +70,9 @@ export function PedidoBlock({
     onSaved();
   }
 
+  const service = pedido?.service_from ? serviceDays(pedido.month, pedido.service_from, pedido.service_to) : null;
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
   const wantedText = wanted !== null && pedido ? `${nf.format(wanted)} ${pedido.wanted_label}` : null;
 
   return (
@@ -99,6 +103,14 @@ export function PedidoBlock({
               <dt className="type-label text-dim">Nota que ele deu ao mês</dt>
               <dd className="type-subtitle tabular-nums text-fg">{pedido.score === null ? "s/n" : nf.format(pedido.score)}</dd>
             </div>
+            {service && pedido?.service_from && (
+              <p className="type-caption col-span-2 text-mute">
+                {`Atende de ${dm(pedido.service_from)} a ${dm(pedido.service_to ?? `${pedido.month}-${String(service.total).padStart(2, "0")}`)}: ${service.days} de ${service.total} dias. A meta do mês já desconta.`}
+              </p>
+            )}
+            {business && (
+              <p className="type-caption col-span-2 text-mute">A conta de verba para essa unidade usa o retorno dos contatos e entra na próxima fase.</p>
+            )}
             {needed !== null && r && (
               <div className="flex flex-col gap-0.5">
                 <dt className="type-label text-dim">Verba para o pedido pela régua</dt>
