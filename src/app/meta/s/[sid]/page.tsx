@@ -23,7 +23,7 @@ export default async function LinkCurto({
   if (!isSentinelId(sid)) return <PedidoInvalid />;
 
   const store = await getStore();
-  const c = await store.getClientBySentinelId(sid);
+  const c = await store.getClientBySentinelId(sid.toLowerCase());
   if (!c || !c.active) return <PedidoInvalid />;
   const code = await pedidoCode(c.id);
   if (!code) return <PedidoInvalid />;
