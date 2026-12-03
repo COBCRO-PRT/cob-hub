@@ -1,4 +1,5 @@
-// Meta automática pela escada, todo dia 1 (vercel.json). Confere o CRON_SECRET; ?dry=1 só calcula.
+// Meta automática pela escada, todo dia 1 (vercel.json). Confere o CRON_SECRET; ?dry=1 só calcula
+// e, só com dry, ?mes=AAAA-MM simula outro mês.
 import { getStore } from "@/lib/placar/store";
 import { refreshAutoMetas } from "@/lib/placar/metas";
 
@@ -10,8 +11,14 @@ export async function GET(request: Request) {
     return Response.json({ ok: false, error: "Não autorizado." }, { status: 401 });
   }
   try {
-    const dry = new URL(request.url).searchParams.get("dry") === "1";
-    return Response.json({ ok: true, dry, ...(await refreshAutoMetas(await getStore(), dry)) });
+    const params = new URL(request.url).searchParams;
+    const dry = params.get("dry") === "1";
+    const mes = params.get("mes");
+    if (mes !== null && !dry) return Response.json({ ok: false, error: "mes só vale junto com dry=1." }, { status: 400 });
+    if (mes !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) {
+      return Response.json({ ok: false, error: "mes precisa ser AAAA-MM." }, { status: 400 });
+    }
+    return Response.json({ ok: true, dry, ...(await refreshAutoMetas(await getStore(), dry, mes ?? undefined)) });
   } catch (e) {
     return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }

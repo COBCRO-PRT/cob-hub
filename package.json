@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "ds:check": "node scripts/ds-check.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:placar": "deno test --unstable-sloppy-imports --no-config --allow-read --allow-env --allow-write tests/placar"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

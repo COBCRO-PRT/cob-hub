@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button, Field, Modal, Notice } from "@/components/ui";
 import { KIND_LABEL, SECTOR_LABEL } from "@/lib/placar/degrau";
-import { isNum, metaText, parseDecLoose, weekLabel } from "@/lib/placar/score";
+import { decText, metaText, parseDecLoose, weekLabel } from "@/lib/placar/score";
 import type { Audience, BoardClient, ClientKind, MetaMode, MetaPeriod, PlacarEntry, ResultKind } from "@/lib/placar/types";
 
 /** Envia JSON e devolve a mensagem de erro do servidor, ou null quando deu certo. */
@@ -25,7 +25,6 @@ export async function send(url: string, method: string, body?: unknown): Promise
   }
 }
 
-const decText = (n: number | null | undefined) => (isNum(n) ? String(n).replace(".", ",") : "");
 
 function Check({ id, checked, onChange, children }: { id: string; checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   return (
@@ -272,6 +271,7 @@ function ClientForm({
   const [active, setActive] = useState(client ? client.active !== false : true);
   const [sector, setSector] = useState(client?.sector ?? "");
   const [resultKind, setResultKind] = useState<ResultKind>(client?.result_kind ?? "");
+  const [saleUnit, setSaleUnit] = useState(client?.sale_unit ?? "");
   const [adsMeta, setAdsMeta] = useState(client?.ads_meta ?? "");
   const [adsGoogle, setAdsGoogle] = useState(client?.ads_google ?? "");
   const [budget, setBudget] = useState(client && Number(client.budget) > 0 ? decText(client.budget) : "");
@@ -310,6 +310,7 @@ function ClientForm({
       active,
       sector,
       result_kind: kind === "projeto" ? "" : resultKind,
+      sale_unit: kind !== "projeto" && (resultKind === "lead" || resultKind === "conversa") ? saleUnit.trim() : "",
       ads_meta: kind === "projeto" ? "" : meta,
       ads_google: kind === "projeto" ? "" : google,
       budget: kind === "projeto" ? null : bg,
@@ -404,6 +405,9 @@ function ClientForm({
             </Field>
           )}
         </div>
+        {kind !== "projeto" && (resultKind === "lead" || resultKind === "conversa") && (
+          <Field id="c-sale-unit" label="Como o cliente conta venda" hint="Matrícula, evento fechado, venda. Vazio: o pedido é em contatos." type="text" autoComplete="off" maxLength={40} value={saleUnit} onChange={text(setSaleUnit)} />
+        )}
         {kind !== "projeto" && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="c-ads-meta" label="Conta Meta" hint="Só dígitos, sem act_" type="text" inputMode="numeric" autoComplete="off" placeholder="123456789012345" value={adsMeta} onChange={text(setAdsMeta)} />

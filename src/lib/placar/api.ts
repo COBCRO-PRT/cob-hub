@@ -89,6 +89,7 @@ function parseClientPatch(b: Record<string, unknown>, audience: Audience): Clien
   if ("kind" in b) p.kind = pick(b.kind, ["resultado", "projeto"] as const, "Tipo");
   if ("meta_value" in b) p.meta_value = numOrNull(b.meta_value, "Meta", (n) => n > 0);
   if ("meta_label" in b) p.meta_label = text(b.meta_label, 60, "Do quê");
+  if ("sale_unit" in b) p.sale_unit = text(b.sale_unit, 40, "Como o cliente conta venda");
   if ("meta_period" in b) p.meta_period = pick(b.meta_period, ["dia", "semana", "mes"] as const, "Período da meta");
   if ("meta_mode" in b) p.meta_mode = pick(b.meta_mode, ["soma", "taxa", "custo"] as const, "Tipo de meta");
   if ("meta_note" in b) p.meta_note = text(b.meta_note, 300, "Observação da meta");
@@ -187,7 +188,8 @@ export function placarHandlers(audience: Audience) {
     const p = parseClientPatch(b, audience);
     if (!p.name) throw new InputError("Dê um nome ao cliente.");
     const store = await getStore();
-    const existing = new Set((await store.listClients()).map((c) => c.id));
+    // "s" fica de fora: /meta/s/<código> é a rota do link curto.
+    const existing = new Set(["s", ...(await store.listClients()).map((c) => c.id)]);
     let id = slug(p.name);
     for (let n = 2; existing.has(id); n++) id = `${slug(p.name)}-${n}`;
     const client: PlacarClient = {
@@ -211,6 +213,8 @@ export function placarHandlers(audience: Audience) {
       ads_google: p.ads_google ?? "",
       budget: p.budget ?? null,
       meta_auto: p.meta_auto ?? false,
+      client_id: null,
+      sale_unit: p.sale_unit ?? "",
       updated_at: new Date().toISOString(),
     };
     const saved = await store.insertClient(client);

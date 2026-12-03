@@ -41,6 +41,7 @@ import {
   type PlatformRead,
 } from "@/lib/placar/degrau";
 import { byClient } from "@/lib/placar/jogo";
+import { baseWeek } from "@/lib/placar/regua";
 import {
   Button,
   CONTAINER,
@@ -182,6 +183,13 @@ export function PlacarBoard({ audience, apiBase }: { audience: Audience; apiBase
     const by = byClient(data.entries);
     return new Map(weeksBack(week, WEEKS).map((w) => [w, buildLadder(data.clients, by, data.benchmarks, w)]));
   }, [data, week]);
+
+  /** Escada da semana base (e-commerce): a que a régua e o cron usam para a venda, não a da semana em tela. */
+  const baseLadder = useMemo(() => {
+    if (!data || !week) return null;
+    const base = baseWeek(week);
+    return ladders.get(base) ?? buildLadder(data.clients, byClient(data.entries), data.benchmarks, base);
+  }, [data, week, ladders]);
 
   const all: Row[] = useMemo(() => {
     if (!data || !week) return [];
@@ -558,6 +566,7 @@ export function PlacarBoard({ audience, apiBase }: { audience: Audience; apiBase
 
       <ScoreSheet
         row={sheet}
+        pedidoLadder={sheet ? (sheet.c.result_kind === "venda" ? (baseLadder?.get(sheet.c.id) ?? null) : sheet.ladder) : null}
         pedido={sheet ? (data?.pedidos.find((p) => p.client === sheet.c.id && p.month === nextMonth()) ?? null) : null}
         link={sheet ? (data?.links[sheet.c.id] ?? null) : null}
         onSaved={load}
@@ -1034,12 +1043,15 @@ function ClientRow({
 /** Folha com a conta da nota: no toque substitui a dica de hover. */
 function ScoreSheet({
   row,
+  pedidoLadder,
   pedido,
   link,
   onSaved,
   onClose,
 }: {
   row: Row | null;
+  /** Escada para a conta de verba do pedido: a da semana base no e-commerce, a da semana em tela no resto. */
+  pedidoLadder: ClientLadder | null;
   pedido: PlacarPedido | null;
   link: string | null;
   onSaved: () => void;
@@ -1064,7 +1076,7 @@ function ScoreSheet({
           </dl>
           <Trail tones={row.trail.map((x) => x.tone)} scores={row.trail.map((x) => x.final)} size="md" />
           {row.ladder && <LadderSheet c={row.c} l={row.ladder} plat={row.plat} />}
-          {row.c.active && <PedidoBlock client={row.c} ladder={row.ladder} pedido={pedido} link={link} onSaved={onSaved} />}
+          {row.c.active && <PedidoBlock client={row.c} ladder={pedidoLadder} pedido={pedido} link={link} onSaved={onSaved} />}
         </div>
       )}
     </Modal>

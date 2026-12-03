@@ -5,6 +5,7 @@ import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Field, Label, Notice } from "@/components/ui";
 import { fmtRead, type ClientLadder } from "@/lib/placar/degrau";
+import { budgetForGoal, ladderRate, serviceDays } from "@/lib/placar/regua";
 import { metaText } from "@/lib/placar/score";
 import { monthLabel, nextMonth } from "@/lib/placar/pedido-shared";
 import type { BoardClient, PlacarPedido } from "@/lib/placar/types";
@@ -12,13 +13,6 @@ import { send } from "./PlacarDialogs";
 
 const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
-/** Mesmo teto de metas.ts: a meta sobe no máximo 50% sobre o que o cliente faz hoje com a verba. */
-const CAP = 1.5;
-
-/** O custo (ou retorno) que a régua mira para este cliente: o próximo degrau, ou o Ouro para quem já está lá. */
-function targetOf(l: ClientLadder): number | null {
-  return l.next?.limit ?? l.steps[0]?.limit ?? null;
-}
 
 /**
  * Bloco "Pedido do cliente" na ficha (docs/placar-pedido-cliente.md). O pedido nunca vira meta:
@@ -39,14 +33,11 @@ export function PedidoBlock({
 }) {
   const month = monthLabel(nextMonth());
   const roas = client.result_kind === "venda";
-  const target = ladder ? targetOf(ladder) : null;
   const wanted = pedido?.wanted_value ?? null;
-  // Verba que a régua pediria para o número do cliente: pedido × custo-alvo (venda: pedido ÷ retorno-alvo).
-  // A régua também tem o teto de 50% sobre o que o cliente faz hoje (metas.ts), então a verba precisa cobrir os dois.
-  const now = ladder?.read?.value ?? null;
-  const byTarget = wanted !== null && target ? (roas ? wanted / target : wanted * target) : null;
-  const byCap = wanted !== null && now ? (roas ? wanted / (now * CAP) : (wanted * now) / CAP) : null;
-  const needed = byTarget === null ? null : Math.ceil(Math.max(byTarget, byCap ?? 0) / 10) * 10;
+  // Verba que a régua pediria para o número do cliente, pela mesma taxa da meta (alvo, +10% e teto de 50%).
+  const r = ladder ? ladderRate(ladder, roas) : null;
+  const business = pedido?.wanted_kind === "business";
+  const needed = !business && wanted !== null && r ? budgetForGoal(wanted, r.rate) : null;
 
   const [budget, setBudget] = useState(needed !== null ? String(needed) : "");
   const [answer, setAnswer] = useState(pedido?.answer ?? "");
@@ -79,6 +70,9 @@ export function PedidoBlock({
     onSaved();
   }
 
+  const service = pedido?.service_from ? serviceDays(pedido.month, pedido.service_from, pedido.service_to) : null;
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
   const wantedText = wanted !== null && pedido ? `${nf.format(wanted)} ${pedido.wanted_label}` : null;
 
   return (
@@ -109,10 +103,18 @@ export function PedidoBlock({
               <dt className="type-label text-dim">Nota que ele deu ao mês</dt>
               <dd className="type-subtitle tabular-nums text-fg">{pedido.score === null ? "s/n" : nf.format(pedido.score)}</dd>
             </div>
-            {needed !== null && target && (
+            {service && pedido?.service_from && (
+              <p className="type-caption col-span-2 text-mute">
+                {`Atende de ${dm(pedido.service_from)} a ${dm(pedido.service_to ?? `${pedido.month}-${String(service.total).padStart(2, "0")}`)}: ${service.days} de ${service.total} dias. A meta de ${month} desconta esses dias no dia 1.`}
+              </p>
+            )}
+            {business && (
+              <p className="type-caption col-span-2 text-mute">A conta de verba para essa unidade usa o retorno dos contatos e entra na próxima fase.</p>
+            )}
+            {needed !== null && r && (
               <div className="flex flex-col gap-0.5">
                 <dt className="type-label text-dim">Verba para o pedido pela régua</dt>
-                <dd className="type-subtitle tabular-nums text-fg" title={`${roas ? "retorno-alvo" : "custo-alvo"} ${fmtRead(roas ? "roas" : "custo", target)}; verba de hoje ${client.budget ? brl.format(client.budget) : "sem verba"}`}>
+                <dd className="type-subtitle tabular-nums text-fg" title={`${roas ? "retorno-alvo" : "custo-alvo"} ${fmtRead(roas ? "roas" : "custo", r.target.limit)}; verba de hoje ${client.budget ? brl.format(client.budget) : "sem verba"}`}>
                   {brl.format(needed)}
                 </dd>
               </div>

@@ -9,10 +9,11 @@
 import { cookies } from "next/headers";
 import { USER_COOKIE_NAME, readSession } from "@/lib/gate-pessoa";
 import { nextMonth, pedidoCode, pedidoId, unitOf } from "./pedido";
-import { entryId, lastClosedWeek } from "./score";
-import { autoMetaNow } from "./metas";
+import { entryId, lastClosedWeek, parseDecLoose } from "./score";
+import { mergeOutcome, mergePedido, parsePedidoInput, requestMonthError } from "./pedido-input";
+import { adjustBudgetMeta } from "./metas";
 import { getStore } from "./store";
-import type { PlacarEntry, PlacarPedido } from "./types";
+import type { PlacarEntry } from "./types";
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -26,12 +27,6 @@ async function body(request: Request): Promise<Record<string, unknown>> {
     return {};
   }
 }
-
-const num = (v: unknown) => {
-  if (v === null || v === undefined || v === "") return null;
-  const n = typeof v === "number" ? v : Number(String(v).replace(/\./g, "").replace(",", "."));
-  return Number.isFinite(n) ? n : NaN;
-};
 
 const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 
@@ -50,34 +45,36 @@ export async function pedidoPut(request: Request) {
   const c = await store.getClient(client);
   if (!c || !c.active) return fail(404, "Esse link não vale mais. Fale com a Colombo Media.");
 
-  const wanted = num(b.wanted_value);
-  if (wanted === null || Number.isNaN(wanted) || wanted < 0) return fail(400, "Diga o resultado que você quer, em número.");
-  const score = num(b.score);
-  if (score === null || Number.isNaN(score) || score < 0 || score > 10) return fail(400, "A nota vai de 0 a 10.");
-  const note = text(b.note, 500);
-
   const month = nextMonth();
-  const now = new Date().toISOString();
-  const pedido: PlacarPedido = {
-    id: pedidoId(client, month),
-    client,
+  const stale = requestMonthError(b.month, month);
+  if (stale) return fail(stale.status, stale.error);
+  const now = new Date();
+  const parsed = parsePedidoInput(b, {
     month,
-    wanted_value: wanted,
-    wanted_label: unitOf(c),
-    score,
-    note,
-    created_at: now,
-    answered_at: null,
-    answer: "",
-    accepted: false,
-  };
+    now,
+    saleUnit: c.sale_unit,
+    asksOutcome: c.result_kind === "lead" || c.result_kind === "conversa",
+  });
+  if (!parsed.ok) return fail(400, parsed.error);
+  const input = parsed.value;
+  const nowIso = now.toISOString();
   try {
-    await store.putPedido(pedido);
+    // Reenviar não apaga a resposta do dono: o merge a mantém quando o número pedido não mudou.
+    const id = pedidoId(client, month);
+    const prev = (await store.listPedidos(month)).find((p) => p.id === id);
+    const label = input.wantedKind === "business" ? c.sale_unit : unitOf(c);
+    await store.putPedido(mergePedido(prev, input, { id, client, month, label, now: nowIso }));
+    if (input.outcome) {
+      const oid = pedidoId(client, input.outcome.month);
+      const prevOutcome = (await store.listOutcomes(input.outcome.month)).find((o) => o.id === oid);
+      await store.putOutcome(mergeOutcome(prevOutcome, input.outcome, client, nowIso));
+    }
     // A nota vira a nota do cliente da última semana fechada, sem apagar o número que já estava lá.
+    const score = input.score;
     const week = lastClosedWeek();
-    const prev = (await store.listEntries(week)).find((e) => e.id === entryId(client, week));
-    const entry: PlacarEntry = prev
-      ? { ...prev, client_score: score, updated_at: now }
+    const prevEntry = (await store.listEntries(week)).find((e) => e.id === entryId(client, week));
+    const entry: PlacarEntry = prevEntry
+      ? { ...prevEntry, client_score: score, updated_at: nowIso }
       : {
           id: entryId(client, week),
           client,
@@ -90,7 +87,7 @@ export async function pedidoPut(request: Request) {
           spend: null,
           detail: {},
           source: "manual",
-          updated_at: now,
+          updated_at: nowIso,
         };
     await store.putEntry(entry);
   } catch (e) {
@@ -110,7 +107,7 @@ export async function pedidoPost(request: Request) {
   if (!who) return fail(401, "Sessão expirada. Recarregue a página e entre de novo.");
   const b = await body(request);
   const id = text(b.id, 120);
-  const budget = num(b.budget);
+  const budget = parseDecLoose(b.budget);
   const answer = text(b.answer, 500);
   if (!id) return fail(400, "Falta o pedido.");
   if (budget !== null && (Number.isNaN(budget) || budget <= 0)) return fail(400, "A verba precisa ser um número maior que zero.");
@@ -127,9 +124,10 @@ export async function pedidoPost(request: Request) {
     let text_ = answer;
     if (budget !== null) {
       await store.updateClient(c.id, { budget, meta_auto: true, updated_at: now });
-      const m = await autoMetaNow(store, c.id);
+      // Grava a meta do mês corrente (a que a leitura de segunda mede); o texto diz a do mês do pedido.
+      const m = await adjustBudgetMeta(store, c.id, pedido.month);
       if (!m) return fail(400, "Esse cliente não entra na régua (sem setor, tipo de resultado ou leitura). Responda ao cliente em texto.");
-      text_ = `Verba ajustada para R$ ${nf.format(budget)}. Meta pela régua: ${nf.format(m.to)} ${c.meta_label || ""}`.trim();
+      text_ = `Verba ajustada para R$ ${nf.format(budget)}. Meta pela régua: ${nf.format(m.shown.to)} ${c.meta_label || ""}`.trim();
     }
     const saved = await store.putPedido({ ...pedido, accepted: budget !== null, answer: text_, answered_at: now });
     return json({ ok: true, pedido: saved });

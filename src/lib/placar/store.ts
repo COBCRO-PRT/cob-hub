@@ -24,12 +24,14 @@ import type {
   MetaPeriod,
   PlacarClient,
   PlacarEntry,
+  PlacarOutcome,
   PlacarTask,
   ResultKind,
   RodadaRow,
   RodadaTone,
   Tier,
   PlacarPedido,
+  WantedKind,
 } from "./types";
 
 export class PlacarConflictError extends Error {}
@@ -40,6 +42,8 @@ export interface PlacarStore {
   readonly where: string;
   listClients(): Promise<PlacarClient[]>;
   getClient(id: string): Promise<PlacarClient | null>;
+  /** Cliente pelo uuid do Sentinel (`client_id`). Nulo quando nenhum bate. */
+  getClientBySentinelId(id: string): Promise<PlacarClient | null>;
   /** Cria. Lança PlacarConflictError se o id já existe. */
   insertClient(client: PlacarClient): Promise<PlacarClient>;
   /** Atualiza só os campos enviados. Campo ausente fica como está (é assim que o time não toca na mensalidade). */
@@ -66,6 +70,10 @@ export interface PlacarStore {
   listPedidos(fromMonth: string): Promise<PlacarPedido[]>;
   /** Grava o pedido inteiro (cria ou substitui pelo id). */
   putPedido(row: PlacarPedido): Promise<PlacarPedido>;
+  /** Retornos dos contatos com mês a partir de `fromMonth` (AAAA-MM, inclusive). */
+  listOutcomes(fromMonth: string): Promise<PlacarOutcome[]>;
+  /** Grava o retorno inteiro (cria ou substitui pelo id). */
+  putOutcome(row: PlacarOutcome): Promise<PlacarOutcome>;
 }
 
 // ---------- normalização ----------
@@ -75,6 +83,16 @@ const numOrNull = (v: unknown) => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+};
+/** Inteiro não negativo; qualquer outra coisa vira 0. */
+const countOrZero = (v: unknown) => {
+  const n = numOrNull(v);
+  return n !== null && Number.isInteger(n) && n >= 0 ? n : 0;
+};
+/** Inteiro não negativo ou nulo. */
+const countOrNull = (v: unknown) => {
+  const n = numOrNull(v);
+  return n !== null && Number.isInteger(n) && n >= 0 ? n : null;
 };
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback;
@@ -101,6 +119,8 @@ export function normalizeClient(row: Record<string, unknown>): PlacarClient {
     ads_google: str(row.ads_google),
     budget: numOrNull(row.budget),
     meta_auto: row.meta_auto === true,
+    client_id: str(row.client_id).trim() || null,
+    sale_unit: str(row.sale_unit).trim(),
     updated_at: str(row.updated_at) || new Date().toISOString(),
   };
 }
@@ -150,6 +170,28 @@ export function normalizePedido(row: Record<string, unknown>): PlacarPedido {
     answered_at: str(row.answered_at) || null,
     answer: str(row.answer),
     accepted: row.accepted === true,
+    service_from: str(row.service_from).slice(0, 10) || null,
+    service_to: str(row.service_to).slice(0, 10) || null,
+    wanted_kind: oneOf<WantedKind>(row.wanted_kind, ["result", "business"], "result"),
+  };
+}
+
+export function normalizeOutcome(row: Record<string, unknown>): PlacarOutcome {
+  const now = new Date().toISOString();
+  return {
+    id: str(row.id),
+    client: str(row.client),
+    month: str(row.month).slice(0, 7),
+    leads_total: countOrNull(row.leads_total),
+    off_profile: countOrZero(row.off_profile),
+    no_reply: countOrZero(row.no_reply),
+    not_reached_sales: countOrZero(row.not_reached_sales),
+    quote_sent: countOrZero(row.quote_sent),
+    too_expensive: countOrZero(row.too_expensive),
+    negotiating: countOrZero(row.negotiating),
+    closed: countOrZero(row.closed),
+    created_at: str(row.created_at) || now,
+    updated_at: str(row.updated_at) || now,
   };
 }
 
@@ -187,6 +229,20 @@ export function normalizeTask(row: Record<string, unknown>): PlacarTask {
 }
 
 // ---------- Supabase ----------
+
+/**
+ * Linha de cliente que o backend Supabase envia ao gravar (insert, semente, patch).
+ * `client_id` é do onboarding do Sentinel: o cob-hub só lê, então nunca vai no corpo
+ * (senão um merge-duplicates apagaria o vínculo). Em insert e semente, `sale_unit` vazio também
+ * fica de fora, para quem não conhece o campo não apagar o valor que alguém gravou.
+ */
+export function clientWriteRow<T extends Partial<PlacarClient>>(client: T, opts: { patch?: boolean } = {}): Omit<T, "client_id"> {
+  const rest = { ...client };
+  delete rest.client_id;
+  // Em patch, "" é um valor deliberado (limpar); em insert e semente, "" é "não sei".
+  if (!opts.patch && rest.sale_unit === "") delete rest.sale_unit;
+  return rest;
+}
 
 function supabaseStore(url: string, key: string): PlacarStore {
   const base = `${url.replace(/\/+$/, "")}/rest/v1`;
@@ -238,9 +294,14 @@ function supabaseStore(url: string, key: string): PlacarStore {
       return r[0] ? normalizeClient(r[0]) : null;
     },
 
+    async getClientBySentinelId(id) {
+      const r = rows(await call(`/placar_clients?select=*&client_id=${eq(id)}&limit=1`));
+      return r[0] ? normalizeClient(r[0]) : null;
+    },
+
     async insertClient(client) {
       const r = rows(
-        await call("/placar_clients", { method: "POST", body: JSON.stringify(client), prefer: "return=representation" }),
+        await call("/placar_clients", { method: "POST", body: JSON.stringify(clientWriteRow(client)), prefer: "return=representation" }),
       );
       return normalizeClient(r[0] ?? client);
     },
@@ -249,7 +310,7 @@ function supabaseStore(url: string, key: string): PlacarStore {
       const r = rows(
         await call(`/placar_clients?id=${eq(id)}`, {
           method: "PATCH",
-          body: JSON.stringify(patch),
+          body: JSON.stringify(clientWriteRow(patch, { patch: true })),
           prefer: "return=representation",
         }),
       );
@@ -260,7 +321,7 @@ function supabaseStore(url: string, key: string): PlacarStore {
       const r = rows(
         await call("/placar_clients?on_conflict=id", {
           method: "POST",
-          body: JSON.stringify(client),
+          body: JSON.stringify(clientWriteRow(client)),
           prefer: `resolution=${overwrite ? "merge" : "ignore"}-duplicates,return=representation`,
         }),
       );
@@ -370,6 +431,23 @@ function supabaseStore(url: string, key: string): PlacarStore {
       );
       return normalizePedido(r[0] ?? row);
     },
+
+    async listOutcomes(fromMonth) {
+      return rows(
+        await call(`/placar_outcomes?select=*&month=gte.${encodeURIComponent(fromMonth)}&order=created_at.asc`),
+      ).map(normalizeOutcome);
+    },
+
+    async putOutcome(row) {
+      const r = rows(
+        await call("/placar_outcomes?on_conflict=id", {
+          method: "POST",
+          body: JSON.stringify(row),
+          prefer: "resolution=merge-duplicates,return=representation",
+        }),
+      );
+      return normalizeOutcome(r[0] ?? row);
+    },
   };
 }
 
@@ -383,6 +461,7 @@ interface FileData {
   tasks: Record<string, PlacarTask>;
   benchmarks: Record<string, Benchmark>;
   pedidos: Record<string, PlacarPedido>;
+  outcomes: Record<string, PlacarOutcome>;
 }
 
 // Fila de escrita por arquivo, compartilhada entre chamadas do mesmo processo.
@@ -399,10 +478,11 @@ function fileStore(filePath: string): PlacarStore {
         tasks: raw.tasks ?? {},
         benchmarks: raw.benchmarks ?? {},
         pedidos: raw.pedidos ?? {},
+        outcomes: raw.outcomes ?? {},
       };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        return { clients: {}, entries: {}, rodada: {}, tasks: {}, benchmarks: {}, pedidos: {} };
+        return { clients: {}, entries: {}, rodada: {}, tasks: {}, benchmarks: {}, pedidos: {}, outcomes: {} };
       }
       throw e;
     }
@@ -439,6 +519,12 @@ function fileStore(filePath: string): PlacarStore {
     async getClient(id) {
       const d = await read();
       return d.clients[id] ? normalizeClient(d.clients[id] as unknown as Record<string, unknown>) : null;
+    },
+
+    async getClientBySentinelId(id) {
+      const d = await read();
+      const hit = Object.values(d.clients).find((c) => c.client_id === id);
+      return hit ? normalizeClient(hit as unknown as Record<string, unknown>) : null;
     },
 
     insertClient(client) {
@@ -551,6 +637,21 @@ function fileStore(filePath: string): PlacarStore {
     putPedido(row) {
       return mutate((d) => {
         d.pedidos[row.id] = row;
+        return row;
+      });
+    },
+
+    async listOutcomes(fromMonth) {
+      const d = await read();
+      return Object.values(d.outcomes)
+        .map((o) => normalizeOutcome(o as unknown as Record<string, unknown>))
+        .filter((o) => o.month >= fromMonth)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    },
+
+    putOutcome(row) {
+      return mutate((d) => {
+        d.outcomes[row.id] = row;
         return row;
       });
     },

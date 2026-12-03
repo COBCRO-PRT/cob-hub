@@ -5,6 +5,8 @@ import { Button, Notice, Pill, Surface } from "@/components/ui";
 import { CONTROL } from "@/components/ui/field";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
+import { decText } from "@/lib/placar/score";
+import type { PlacarOutcome, WantedKind } from "@/lib/placar/types";
 import { send } from "./PlacarDialogs";
 
 const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
@@ -15,10 +17,25 @@ function splitUnit(unit: string): { prefix: string | null; suffix: string } {
   return unit.startsWith("R$ ") ? { prefix: "R$", suffix: unit.slice(3) } : { prefix: null, suffix: unit };
 }
 
+const OUTCOME_FIELDS = [
+  { key: "off_profile", label: "Fora do perfil (fornecedor, vaga de emprego, engano, outra cidade)" },
+  { key: "no_reply", label: "Sem resposta (não respondeu ou parou no meio)" },
+  { key: "quote_sent", label: "Orçamento enviado" },
+  { key: "too_expensive", label: "Acharam caro e não fizeram contraproposta" },
+  { key: "negotiating", label: "Em negociação" },
+  { key: "closed", label: "Fechado" },
+] as const;
+
+type CountKey = (typeof OUTCOME_FIELDS)[number]["key"] | "not_reached_sales";
+type Counts = Record<CountKey, string>;
+
+const countOf = (v: number | undefined) => (v ? String(v) : "");
+const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
+
 /**
- * A página do cliente (docs/placar-pedido-cliente.md): três perguntas numeradas, um minuto,
+ * A página do cliente (docs/placar-pedido-cliente.md): perguntas numeradas, um minuto,
  * celular primeiro. Sem a meta da COB; só a referência neutra do último período.
- * Uma ideia visual: as três perguntas. O acento fica no botão de mandar.
+ * Uma ideia visual: as perguntas numeradas. O acento fica no botão de mandar.
  */
 export function PedidoForm({
   client,
@@ -27,7 +44,10 @@ export function PedidoForm({
   owner,
   month,
   unit,
+  monthKey,
+  saleUnit,
   reference,
+  outcome,
   previous,
 }: {
   client: string;
@@ -37,20 +57,47 @@ export function PedidoForm({
   /** "dezembro de 2026". */
   month: string;
   unit: string;
+  /** Mês do pedido, AAAA-MM: limita as datas de atendimento. */
+  monthKey: string;
+  /** Unidade de venda da ficha ("matrículas"); vazio = pede só o resultado da mídia. */
+  saleUnit: string;
   /** Resultado das últimas semanas fechadas, na unidade da ficha. Nulo sem leitura. */
   reference: { value: number; weeks: number } | null;
+  /** Retorno dos contatos do mês passado; nulo quando o link não traz o mês ou o cliente não é de lead/conversa. */
+  outcome: { month: string; label: string; leads: number; previous: PlacarOutcome | null } | null;
   /** Pedido já enviado neste mês, para o cliente ver o que mandou. */
-  previous: { wanted: number; score: number; note: string } | null;
+  previous: { wanted: number; score: number; note: string; serviceFrom: string | null; serviceTo: string | null; wantedKind: WantedKind } | null;
 }) {
-  const [wanted, setWanted] = useState(previous ? String(previous.wanted) : "");
+  const [wanted, setWanted] = useState(previous ? decText(previous.wanted) : "");
   const [score, setScore] = useState<number | null>(previous?.score ?? null);
   const [note, setNote] = useState(previous?.note ?? "");
+  const [fullMonth, setFullMonth] = useState(!previous?.serviceFrom);
+  const [from, setFrom] = useState(previous?.serviceFrom ?? "");
+  const [to, setTo] = useState(previous?.serviceTo ?? "");
+  const [counts, setCounts] = useState<Counts>(() => {
+    const p = outcome?.previous;
+    return {
+      off_profile: countOf(p?.off_profile),
+      no_reply: countOf(p?.no_reply),
+      not_reached_sales: countOf(p?.not_reached_sales),
+      quote_sent: countOf(p?.quote_sent),
+      too_expensive: countOf(p?.too_expensive),
+      negotiating: countOf(p?.negotiating),
+      closed: countOf(p?.closed),
+    };
+  });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
 
   const monthName = month.split(" de ")[0];
   const { prefix, suffix } = splitUnit(unit);
+  const wantedSuffix = saleUnit || suffix;
+  const outcomeMonth = outcome ? outcome.label.split(" de ")[0] : "";
+  // "Nem chegaram ao comercial" é parte de "sem resposta": fica fora da soma.
+  const sum = OUTCOME_FIELDS.reduce((t, f) => t + num(counts[f.key]), 0);
+  const offset = outcome ? 1 : 0;
+  const lastDay = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 0)).getUTCDate();
   const who = owner || "A Colombo Media";
 
   async function submit(e: React.FormEvent) {
@@ -61,7 +108,26 @@ export function PedidoForm({
     }
     setPending(true);
     setError(null);
-    const err = await send("/api/placar/pedido", "PUT", { client, code, wanted_value: wanted, score, note });
+    const err = await send("/api/placar/pedido", "PUT", {
+      client,
+      code,
+      month: monthKey,
+      wanted_value: wanted,
+      wanted_kind: saleUnit ? "business" : "result",
+      score,
+      note,
+      full_month: fullMonth,
+      ...(fullMonth ? {} : { service_from: from, service_to: to }),
+      ...(outcome
+        ? {
+            outcome: {
+              month: outcome.month,
+              leads_total: outcome.leads,
+              ...Object.fromEntries((Object.keys(counts) as CountKey[]).map((k) => [k, num(counts[k])])),
+            },
+          }
+        : {}),
+    });
     setPending(false);
     if (err) setError(err);
     else setSent(true);
@@ -102,9 +168,33 @@ export function PedidoForm({
             </div>
 
             <form onSubmit={submit} className="mt-8 flex flex-col gap-8">
-              <Question n={1} id="wanted" text={`Que resultado você quer em ${monthName}?`}>
+              {outcome && (
+                <Question n={1} id="off_profile" text={`Em ${outcomeMonth} chegaram ${outcome.leads} contatos pelos anúncios. Quantos foram...`}>
+                  <div className="flex flex-col gap-3">
+                    {OUTCOME_FIELDS.map((f) => (
+                      <div key={f.key} className="flex flex-col gap-2">
+                        <CounterRow id={f.key} label={f.label} value={counts[f.key]} onChange={(v) => setCounts((c) => ({ ...c, [f.key]: v }))} />
+                        {f.key === "no_reply" && (
+                          <CounterRow
+                            id="not_reached_sales"
+                            label="Desses, quantos nem chegaram ao comercial?"
+                            value={counts.not_reached_sales}
+                            onChange={(v) => setCounts((c) => ({ ...c, not_reached_sales: v }))}
+                            indent
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <p aria-live="polite" className={cn("type-caption tabular-nums", sum > outcome.leads ? "text-bad" : "text-mute")}>
+                    {sum} de {outcome.leads}
+                  </p>
+                </Question>
+              )}
+
+              <Question n={1 + offset} id="wanted" text={saleUnit ? `Quantas ${saleUnit} vocês querem em ${monthName}?` : `Que resultado você quer em ${monthName}?`}>
                 <div className="relative">
-                  {prefix && <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center type-subtitle text-mute">{prefix}</span>}
+                  {!saleUnit && prefix && <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center type-subtitle text-mute">{prefix}</span>}
                   <input
                     id="wanted"
                     type="text"
@@ -113,13 +203,63 @@ export function PedidoForm({
                     value={wanted}
                     onChange={(e) => setWanted(e.target.value)}
                     placeholder="0"
-                    className={cn(CONTROL, "py-3 type-subtitle sm:text-base", prefix ? "pl-11" : "", "pr-28")}
+                    className={cn(CONTROL, "py-3 type-subtitle sm:text-base", !saleUnit && prefix ? "pl-11" : "", "pr-28")}
                   />
-                  <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center type-caption text-mute">{suffix}</span>
+                  <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center type-caption text-mute">{wantedSuffix}</span>
                 </div>
               </Question>
 
-              <Question n={2} id="score-0" text="De 0 a 10, como foi o mês que passou com a Colombo Media?">
+              <Question n={2 + offset} id="full-yes" text="Vocês atendem o mês inteiro?">
+                <div role="radiogroup" aria-label="Atendimento do mês" className="flex gap-2">
+                  {[
+                    { id: "full-yes", on: fullMonth, text: "Sim", set: true },
+                    { id: "full-no", on: !fullMonth, text: "Não", set: false },
+                  ].map((o) => (
+                    <button
+                      key={o.id}
+                      id={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={o.on}
+                      onClick={() => setFullMonth(o.set)}
+                      className={cn(
+                        "h-11 flex-1 rounded-sm border type-caption outline-none motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                        o.on ? "border-accent bg-accent-soft font-semibold text-accent-text" : "border-line bg-surface-2 text-fg hover:border-line-strong",
+                      )}
+                    >
+                      {o.text}
+                    </button>
+                  ))}
+                </div>
+                {!fullMonth && (
+                  <div className="flex items-center gap-2">
+                    <span className="type-caption text-mute">De</span>
+                    <input
+                      type="date"
+                      aria-label="Primeiro dia de atendimento"
+                      required
+                      value={from}
+                      min={`${monthKey}-01`}
+                      max={`${monthKey}-${String(lastDay).padStart(2, "0")}`}
+                      onChange={(e) => setFrom(e.target.value)}
+                      className={CONTROL}
+                    />
+                    <span className="type-caption text-mute">a</span>
+                    <input
+                      type="date"
+                      aria-label="Último dia de atendimento"
+                      required
+                      value={to}
+                      min={`${monthKey}-01`}
+                      max={`${monthKey}-${String(lastDay).padStart(2, "0")}`}
+                      onChange={(e) => setTo(e.target.value)}
+                      className={CONTROL}
+                    />
+                  </div>
+                )}
+              </Question>
+
+              <Question n={3 + offset} id="score-0" text="De 0 a 10, como foi o mês que passou com a Colombo Media?">
                 <div role="radiogroup" aria-label="Nota de 0 a 10" className="grid grid-cols-6 gap-1.5 sm:grid-cols-11 sm:gap-1">
                   {SCORES.map((n) => {
                     const on = score === n;
@@ -147,7 +287,7 @@ export function PedidoForm({
                 </div>
               </Question>
 
-              <Question n={3} id="note" text="O que muda no seu negócio no mês que vem?" hint="Promoção, estoque, férias, lançamento. Pode deixar em branco.">
+              <Question n={4 + offset} id="note" text="O que muda no seu negócio no mês que vem?" hint="Promoção, estoque, férias, lançamento. Pode deixar em branco.">
                 <textarea
                   id="note"
                   rows={3}
@@ -171,6 +311,28 @@ export function PedidoForm({
         )}
       </Surface>
     </main>
+  );
+}
+
+/** Uma linha do retorno: rótulo e contador inteiro de 0 para cima. */
+function CounterRow({ id, label, value, onChange, indent }: { id: string; label: string; value: string; onChange: (v: string) => void; indent?: boolean }) {
+  return (
+    <div className={cn("flex items-center justify-between gap-3", indent && "pl-4")}>
+      <label htmlFor={id} className="type-caption flex-1 text-fg">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min="0"
+        step="1"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="0"
+        className={cn(CONTROL, "w-20 shrink-0 text-right tabular-nums")}
+      />
+    </div>
   );
 }
 

@@ -1,7 +1,7 @@
-import { Logo } from "@/components/Logo";
-import { Surface } from "@/components/ui";
 import { PedidoForm } from "@/components/placar/PedidoForm";
-import { currentMonth, monthLabel, nextMonth, pedidoCode, pedidoOf, referenceFor, unitOf } from "@/lib/placar/pedido";
+import { PedidoInvalid } from "@/components/placar/PedidoInvalid";
+import { currentMonth, monthLabel, nextMonth, pedidoCode, pedidoId, pedidoOf, referenceFor, unitOf } from "@/lib/placar/pedido";
+import { outcomeParams } from "@/lib/placar/pedido-link";
 import { addWeeks, lastClosedWeek } from "@/lib/placar/score";
 import { getStore } from "@/lib/placar/store";
 
@@ -12,33 +12,32 @@ export const metadata = {
 
 export const dynamic = "force-dynamic";
 
-function Invalid() {
-  return (
-    <main className="relative flex min-h-[100dvh] items-center justify-center bg-bg px-4 py-8 sm:px-6">
-      <Surface light className="relative w-full max-w-[440px] p-6 sm:p-8">
-        <Logo className="h-5" />
-        <h1 className="type-title mt-6 text-fg">Esse link não vale mais.</h1>
-        <p className="type-body mt-2 text-mute">Fale com a Colombo Media e peça um link novo.</p>
-      </Surface>
-    </main>
-  );
-}
-
 /** Página sem login: o código do link é a chave (docs/placar-pedido-cliente.md). */
-export default async function MetaDoCliente({ params }: { params: Promise<{ client: string; code: string }> }) {
+export default async function MetaDoCliente({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ client: string; code: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { client, code } = await params;
+  const sp = await searchParams;
   const expected = await pedidoCode(client);
-  if (!expected || expected !== code) return <Invalid />;
+  if (!expected || expected !== code) return <PedidoInvalid />;
 
   const store = await getStore();
   const c = await store.getClient(client);
-  if (!c || !c.active) return <Invalid />;
+  if (!c || !c.active) return <PedidoInvalid />;
 
   const month = nextMonth();
   const [entries, pedidos] = await Promise.all([store.listEntries(addWeeks(lastClosedWeek(), -8)), store.listPedidos(currentMonth())]);
   const ref = referenceFor(c, entries);
   const unit = unitOf(c);
   const prev = pedidoOf(pedidos, c.id, month);
+
+  // O link curto manda mes e leads; a página refaz a conta e nunca confia no redirect.
+  const asked = c.result_kind === "lead" || c.result_kind === "conversa" ? outcomeParams(sp, new Date()) : null;
+  const previousOutcome = asked ? ((await store.listOutcomes(asked.month)).find((o) => o.id === pedidoId(c.id, asked.month)) ?? null) : null;
 
   return (
     <PedidoForm
@@ -47,9 +46,16 @@ export default async function MetaDoCliente({ params }: { params: Promise<{ clie
       name={c.name}
       owner={c.owner}
       month={monthLabel(month)}
+      monthKey={month}
+      saleUnit={c.sale_unit}
+      outcome={asked ? { month: asked.month, label: monthLabel(asked.month), leads: asked.leads, previous: previousOutcome } : null}
       unit={unit}
       reference={ref && ref.value > 0 ? { value: ref.value, weeks: ref.weeks } : null}
-      previous={prev && prev.wanted_value !== null && prev.score !== null ? { wanted: prev.wanted_value, score: prev.score, note: prev.note } : null}
+      previous={
+        prev && prev.wanted_value !== null && prev.score !== null
+          ? { wanted: prev.wanted_value, score: prev.score, note: prev.note, serviceFrom: prev.service_from, serviceTo: prev.service_to, wantedKind: prev.wanted_kind }
+          : null
+      }
     />
   );
 }
