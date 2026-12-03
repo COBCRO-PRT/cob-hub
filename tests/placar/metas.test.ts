@@ -26,7 +26,7 @@ const vendaList = weekly("x", 250, ["2026-10-05", "2026-10-12", "2026-10-19", "2
 test("régua perde para o entregue +20%", () => {
   const m = autoMetaFor(c, lad(20, { tier: "prata", limit: 25 }), { week: "2026-11-23", list, service: { days: 30, total: 30 } })!;
   assert.deepEqual([m.regua, m.floor, m.to, m.review], [55, 144, 144, false]);
-  assert.match(m.note, /entregue/);
+  assert.match(m.note, /entregue nas 4 semanas até 29\/11 \(120\) \+20% \(144\), acima da régua \(55\)/);
 });
 test("dias de atendimento reduzem na proporção", () => {
   const m = autoMetaFor(c, lad(20, { tier: "prata", limit: 25 }), { week: "2026-11-23", list, service: { days: 15, total: 30 } })!;

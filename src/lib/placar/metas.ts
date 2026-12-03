@@ -64,10 +64,12 @@ export function autoMetaFor(c: PlacarClient, l: ClientLadder | undefined, ctx: M
   const g = challengeGoal({ regua, sum: sc.sum, weeks: sc.weeks, soma, days: ctx.service.days, total: ctx.service.total });
   const floorWins = g.floor !== null && g.delivered !== null && g.floor > regua;
 
+  // A janela de 4 semanas termina no domingo da semana base.
+  const untilDay = weekLabel(ctx.week).split(" a ")[1];
   let note: string;
   let target: string;
   if (floorWins) {
-    note = `Meta automática: entregue nas 4 semanas até ${weekLabel(ctx.week).split(" a ")[0]} (${nf.format(g.delivered!)}) +20% (${nf.format(g.floor!)}), acima da régua (${nf.format(regua)})`;
+    note = `Meta automática: entregue nas 4 semanas até ${untilDay} (${nf.format(g.delivered!)}) +20% (${nf.format(g.floor!)}), acima da régua (${nf.format(regua)})`;
     target = "entregue +20%";
   } else if (stretch) {
     note = `Meta automática: já faz ${atual} com a verba de R$ ${nf.format(budget)}, meta 10% acima do que faz hoje`;
@@ -80,7 +82,7 @@ export function autoMetaFor(c: PlacarClient, l: ClientLadder | undefined, ctx: M
   }
   const extra: string[] = [];
   if (ctx.service.days < ctx.service.total) extra.push(`${ctx.service.days} de ${ctx.service.total} dias de atendimento`);
-  if (ctx.shifted) extra.push(`base sem mês de evento: 4 semanas até ${weekLabel(ctx.week)}`);
+  if (ctx.shifted) extra.push(`base sem mês de evento: 4 semanas até ${untilDay}`);
   if (g.review) {
     extra.push(`a régua passou do dobro do entregue (${nf.format(g.delivered ?? 0)}): conferir a verba do placar contra o gasto real`);
   }
