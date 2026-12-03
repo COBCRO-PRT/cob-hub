@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { getStore, normalizeClient, normalizeOutcome, normalizePedido } from "../../src/lib/placar/store";
+import { clientWriteRow, getStore, normalizeClient, normalizeOutcome, normalizePedido } from "../../src/lib/placar/store";
 
 const cliente = (id: string) =>
   normalizeClient({ id, name: id, active: true, kind: "resultado", result_kind: "lead" });
@@ -43,4 +43,14 @@ test("file store grava e lê retorno e acha cliente pelo uuid do Sentinel", asyn
   } finally {
     await rm(file, { force: true });
   }
+});
+
+test("gravação no Supabase não leva client_id nem sale_unit vazio", () => {
+  const c = { ...cliente("klein"), client_id: "0c2e3f13-451d-4d77-824b-0a3e8bded335" };
+  const row = clientWriteRow(c) as Record<string, unknown>;
+  assert.equal("client_id" in row, false);
+  assert.equal("sale_unit" in row, false);
+  assert.equal(row.id, "klein");
+  assert.equal((clientWriteRow({ ...c, sale_unit: "pedido" }) as Record<string, unknown>).sale_unit, "pedido");
+  assert.deepEqual(clientWriteRow({ meta_value: 5 }), { meta_value: 5 });
 });

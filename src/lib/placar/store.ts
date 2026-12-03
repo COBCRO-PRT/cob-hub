@@ -230,6 +230,19 @@ export function normalizeTask(row: Record<string, unknown>): PlacarTask {
 
 // ---------- Supabase ----------
 
+/**
+ * Linha de cliente que o backend Supabase envia ao gravar (insert, semente, patch).
+ * `client_id` é do onboarding do Sentinel: o cob-hub só lê, então nunca vai no corpo
+ * (senão um merge-duplicates apagaria o vínculo). `sale_unit` vazio também fica de fora,
+ * para quem não conhece o campo não apagar o valor que alguém gravou.
+ */
+export function clientWriteRow<T extends Partial<PlacarClient>>(client: T): Omit<T, "client_id"> {
+  const rest = { ...client };
+  delete rest.client_id;
+  if (rest.sale_unit === "") delete rest.sale_unit;
+  return rest;
+}
+
 function supabaseStore(url: string, key: string): PlacarStore {
   const base = `${url.replace(/\/+$/, "")}/rest/v1`;
   const headers = (extra: Record<string, string> = {}) => ({
@@ -287,7 +300,7 @@ function supabaseStore(url: string, key: string): PlacarStore {
 
     async insertClient(client) {
       const r = rows(
-        await call("/placar_clients", { method: "POST", body: JSON.stringify(client), prefer: "return=representation" }),
+        await call("/placar_clients", { method: "POST", body: JSON.stringify(clientWriteRow(client)), prefer: "return=representation" }),
       );
       return normalizeClient(r[0] ?? client);
     },
@@ -296,7 +309,7 @@ function supabaseStore(url: string, key: string): PlacarStore {
       const r = rows(
         await call(`/placar_clients?id=${eq(id)}`, {
           method: "PATCH",
-          body: JSON.stringify(patch),
+          body: JSON.stringify(clientWriteRow(patch)),
           prefer: "return=representation",
         }),
       );
@@ -307,7 +320,7 @@ function supabaseStore(url: string, key: string): PlacarStore {
       const r = rows(
         await call("/placar_clients?on_conflict=id", {
           method: "POST",
-          body: JSON.stringify(client),
+          body: JSON.stringify(clientWriteRow(client)),
           prefer: `resolution=${overwrite ? "merge" : "ignore"}-duplicates,return=representation`,
         }),
       );
