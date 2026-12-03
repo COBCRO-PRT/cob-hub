@@ -80,8 +80,10 @@ regra da skill google-ads-cob). Quando o teto é menor que o degrau, o teto mand
 
 ## Metas desafiadoras (03/12/2026)
 
-Pedido do Matheus em 02 e 03/12/2026. A meta do dia 1 deixa de ser só a régua: nunca fica abaixo do que o cliente
-entregou nas últimas 4 semanas mais 20%. Código em `src/lib/placar/regua.ts` (regra pura) e
+Pedido do Matheus em 02 e 03/12/2026. A meta do dia 1 deixa de ser só a régua: em regra nunca fica abaixo do que o cliente
+entregou nas últimas 4 semanas mais 20%. Exceções: meta em taxa (e-commerce com `meta_mode = taxa`) não tem esse
+piso; janela sem leitura também não (vale a régua); e a meta é multiplicada por dias de atendimento ÷ total do mês,
+então pode ficar abaixo. Código em `src/lib/placar/regua.ts` (regra pura) e
 `src/lib/placar/metas.ts` (cron, nota e semana base).
 
 Constantes (`regua.ts`):
@@ -117,7 +119,7 @@ mês são recortadas, e sem datas vale o mês inteiro.
 maior que o gasto real. O cron continua gravando o número (a régua ou o piso, o que vencer) e marca `meta_review`
 na ficha; o número não muda por causa da marca. O entregue usado na conta é o das 4 semanas, sem o desconto dos dias.
 
-**A nota que o cron grava.** `meta_note` = texto abaixo, depois `, <data de hoje em São Paulo>`. A parte da regra
+**A nota que o cron grava.** O cron e o ajuste de verba do pedido do cliente (`autoMetaNow`, em `metas.ts`) gravam a `meta_note`: texto abaixo, depois `, <data de hoje em São Paulo>`. A parte da regra
 diz quem venceu:
 
 - Piso venceu: "Meta automática: entregue nas 4 semanas até DD/MM (N) +20% (F), acima da régua (R)". DD/MM é o

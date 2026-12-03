@@ -61,6 +61,9 @@ export function parseDecLoose(v: unknown): number | null {
   return Number.isFinite(n) ? n : NaN;
 }
 
+/** Número para campo de texto em pt-BR: vírgula decimal, que `parseDecLoose` lê de volta igual. */
+export const decText = (n: number | null | undefined) => (isNum(n) ? String(n).replace(".", ",") : "");
+
 export const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 const nf1 = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });

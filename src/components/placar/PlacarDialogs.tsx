@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button, Field, Modal, Notice } from "@/components/ui";
 import { KIND_LABEL, SECTOR_LABEL } from "@/lib/placar/degrau";
-import { isNum, metaText, parseDecLoose, weekLabel } from "@/lib/placar/score";
+import { decText, metaText, parseDecLoose, weekLabel } from "@/lib/placar/score";
 import type { Audience, BoardClient, ClientKind, MetaMode, MetaPeriod, PlacarEntry, ResultKind } from "@/lib/placar/types";
 
 /** Envia JSON e devolve a mensagem de erro do servidor, ou null quando deu certo. */
@@ -25,7 +25,6 @@ export async function send(url: string, method: string, body?: unknown): Promise
   }
 }
 
-const decText = (n: number | null | undefined) => (isNum(n) ? String(n).replace(".", ",") : "");
 
 function Check({ id, checked, onChange, children }: { id: string; checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   return (

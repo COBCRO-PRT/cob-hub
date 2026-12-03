@@ -105,7 +105,7 @@ export function PedidoBlock({
             </div>
             {service && pedido?.service_from && (
               <p className="type-caption col-span-2 text-mute">
-                {`Atende de ${dm(pedido.service_from)} a ${dm(pedido.service_to ?? `${pedido.month}-${String(service.total).padStart(2, "0")}`)}: ${service.days} de ${service.total} dias. A meta do mês já desconta.`}
+                {`Atende de ${dm(pedido.service_from)} a ${dm(pedido.service_to ?? `${pedido.month}-${String(service.total).padStart(2, "0")}`)}: ${service.days} de ${service.total} dias. A meta de ${month} desconta esses dias no dia 1.`}
               </p>
             )}
             {business && (

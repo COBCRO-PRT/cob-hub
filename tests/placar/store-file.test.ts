@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { decText, parseDecLoose } from "../../src/lib/placar/score";
 import { clientWriteRow, getStore, normalizeClient, normalizeOutcome, normalizePedido } from "../../src/lib/placar/store";
 
 const cliente = (id: string) =>
@@ -56,4 +57,11 @@ test("gravação no Supabase não leva client_id nem sale_unit vazio", () => {
   // Patch: "" é limpar de propósito, a chave fica; client_id continua de fora.
   const patch = clientWriteRow({ sale_unit: "", client_id: "x" }, { patch: true }) as Record<string, unknown>;
   assert.deepEqual(patch, { sale_unit: "" });
+});
+
+test("decText: a vírgula do prefill volta igual por parseDecLoose", () => {
+  for (const n of [1.234, 2.5, 1500, 0.5, 1234567]) assert.equal(parseDecLoose(decText(n)), n);
+  assert.equal(decText(1.234), "1,234");
+  assert.equal(parseDecLoose(String(1.234)), 1234); // o bug: o ponto decimal lido como milhar
+  assert.equal(decText(null), "");
 });

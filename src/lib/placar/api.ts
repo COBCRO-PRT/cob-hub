@@ -188,7 +188,8 @@ export function placarHandlers(audience: Audience) {
     const p = parseClientPatch(b, audience);
     if (!p.name) throw new InputError("Dê um nome ao cliente.");
     const store = await getStore();
-    const existing = new Set((await store.listClients()).map((c) => c.id));
+    // "s" fica de fora: /meta/s/<código> é a rota do link curto.
+    const existing = new Set(["s", ...(await store.listClients()).map((c) => c.id)]);
     let id = slug(p.name);
     for (let n = 2; existing.has(id); n++) id = `${slug(p.name)}-${n}`;
     const client: PlacarClient = {

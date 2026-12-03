@@ -28,7 +28,7 @@ conversa de meta que não acontecia.
 `/meta/s/<uuid do Sentinel>?mes=AAAA-MM&leads=N`, para o relatório do Sentinel apontar para a página sem carregar o
 código HMAC (`src/app/meta/s/[sid]/page.tsx`, `src/lib/placar/pedido-link.ts`).
 
-- Valida o `<uuid>` (formato de uuid, maiúsculas aceitas), procura o cliente por `sentinel_id` com o uuid em
+- Valida o `<uuid>` (formato de uuid, maiúsculas aceitas), procura o cliente por `client_id` com o uuid em
   minúsculas, exige cliente ativo e calcula o código do link. Qualquer falha mostra a mesma página "Esse link não
   vale mais.", sem dizer qual passo falhou nem se o uuid existe.
 - Redireciona para `/meta/<id>/<código>`. Se `mes` e `leads` forem válidos, vão junto na query
@@ -45,7 +45,7 @@ Celular primeiro: o cliente abre pelo WhatsApp. Uma tela, perguntas numeradas, u
 sem o ano, a referência numa faixa própria (rótulo à esquerda, número em `metric-sm` à direita), perguntas em frase
 com índice apagado (não em rótulo maiúsculo), campo do número com "R$" como prefixo e a unidade como sufixo, nota
 de 0 a 10 em botões (uma linha no computador, duas no celular, 44px de altura, "ruim" e "ótimo" nas pontas),
-texto livre em 3 linhas e o botão "Mandar para a COB" com "Leva um minuto. <Dono> responde até o dia 1." embaixo.
+texto livre em 3 linhas e o botão "Mandar para a Colombo Media" com "Leva um minuto. <Dono> responde até o dia 1." embaixo.
 
 - Cabeçalho: logo da Colombo Media e o nome do cliente. Título: "O que você quer de resultado em dezembro?" (mês seguinte ao atual).
 - Referência neutra, sem a meta da COB: "Nas últimas 4 semanas foram 288 contatos." É a mesma conta da nota
@@ -64,7 +64,7 @@ texto livre em 3 linhas e o botão "Mandar para a COB" com "Leva um minuto. <Don
      "matrículas") e o sufixo do campo é essa unidade.
   3. "Vocês atendem o mês inteiro?" com "Sim" e "Não". Em "Não" aparecem "De" e "a", duas datas dentro do mês pedido.
   4. Obrigatória: "De 0 a 10, como foi o mês que passou com a Colombo Media?" Se mandar sem nota: "Escolha uma
-     nota de 0 a 10 para o mês que passou."
+     nota de 0 a 10 para o mês que passou." (aviso só da página, no navegador; o servidor responde "A nota vai de 0 a 10.")
   5. Opcional, até 500 caracteres: "O que muda no seu negócio no mês que vem?" (dica: "Promoção, estoque, férias,
      lançamento. Pode deixar em branco.").
 - **Quando cada uma aparece.** O bloco de retorno (pergunta 1) só aparece quando o cliente tem `result_kind` `lead` ou
@@ -80,7 +80,10 @@ texto livre em 3 linhas e o botão "Mandar para a COB" com "Leva um minuto. <Don
 Erros voltam ao cliente com a copy exata:
 
 - Resultado pedido vazio, não numérico ou negativo: "Diga o resultado que você quer, em número."
-- Nota fora de 0 a 10: "A nota vai de 0 a 10."
+- Nota fora de 0 a 10 ou ausente: "A nota vai de 0 a 10."
+- Mês do pedido: a página manda o mês que mostrava em `month` (AAAA-MM). Se ele já não é o mês seguinte ao atual,
+  o servidor responde 409 "Esse mês já virou. Recarregue a página." e não grava nada; formato inválido dá 400.
+  Sem o campo (página aberta antes do deploy), vale o mês do servidor (`requestMonthError`).
 - Atendimento parcial sem uma das datas: "Diga de que dia a que dia vocês atendem em dezembro de 2026."
 - Data que não existe ou fora do mês pedido: "As datas precisam estar dentro de dezembro de 2026."
 - Início depois do fim: "A data de início vem antes da data de fim." Um intervalo de um dia só (início igual ao fim) vale.
@@ -117,7 +120,9 @@ Erros voltam ao cliente com a copy exata:
     Nesse caso a linha da verba que a régua pediria não aparece, porque a conta é em contatos, não em unidade do
     negócio.
   - **Ajustar a verba e recalcular**: a verba da ficha muda, `meta_auto` liga e a meta é recalculada na hora pela
-    régua (`autoMetaNow`). Marca `accepted` e grava em `answer` "Verba ajustada para R$ X. Meta pela régua: N".
+    régua (`adjustBudgetMeta`). Marca `accepted` e grava em `answer` "Verba ajustada para R$ X. Meta pela régua: N".
+    A meta gravada na ficha é a do mês corrente, com os dias de atendimento desse mês, como o cron faria; o número
+    do texto ao cliente é o do mês do pedido, só calculado. A nota da meta (`meta_note`) é gravada nesse caso também.
   - **Manter a régua e responder**: campo de texto com a resposta que o dono vai mandar ao cliente ("Para 350
     contatos ao custo de hoje precisa de R$ 4.000 de verba"). Grava `answer` e `answered_at`. O envio ao cliente é
     pelo WhatsApp, à mão.

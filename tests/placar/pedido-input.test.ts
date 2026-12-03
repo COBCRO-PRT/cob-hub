@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergePedido, outcomeMonths, parsePedidoInput } from "../../src/lib/placar/pedido-input";
+import { mergePedido, outcomeMonths, parsePedidoInput, requestMonthError } from "../../src/lib/placar/pedido-input";
 import { normalizePedido } from "../../src/lib/placar/store";
 
 const ctx = { month: "2027-01", now: new Date("2026-12-10T12:00:00-03:00"), saleUnit: "", asksOutcome: true };
@@ -75,4 +75,12 @@ test("mergePedido mantém a resposta do dono quando o número não mudou", () =>
   assert.deepEqual([same.answer, same.answered_at], ["Mantivemos a régua", "2026-12-02T10:00:00Z"]);
   const changed = mergePedido(prev, ok(parsePedidoInput({ ...body, wanted_value: "20" }, ctx)), base);
   assert.deepEqual([changed.answer, changed.answered_at, changed.accepted], ["", null, false]);
+});
+
+test("requestMonthError: mês velho dá 409, sem o campo segue como antes, formato ruim dá 400", () => {
+  assert.equal(requestMonthError(undefined, "2027-01"), null);
+  assert.equal(requestMonthError(null, "2027-01"), null);
+  assert.equal(requestMonthError("2027-01", "2027-01"), null);
+  assert.deepEqual(requestMonthError("2026-12", "2027-01"), { status: 409, error: "Esse mês já virou. Recarregue a página." });
+  for (const bad of ["2027-1", "2027-13", "janeiro", 202701, {}, ""]) assert.equal(requestMonthError(bad, "2027-01")?.status, 400);
 });

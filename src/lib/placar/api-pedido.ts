@@ -10,8 +10,8 @@ import { cookies } from "next/headers";
 import { USER_COOKIE_NAME, readSession } from "@/lib/gate-pessoa";
 import { nextMonth, pedidoCode, pedidoId, unitOf } from "./pedido";
 import { entryId, lastClosedWeek, parseDecLoose } from "./score";
-import { mergeOutcome, mergePedido, parsePedidoInput } from "./pedido-input";
-import { autoMetaNow } from "./metas";
+import { mergeOutcome, mergePedido, parsePedidoInput, requestMonthError } from "./pedido-input";
+import { adjustBudgetMeta } from "./metas";
 import { getStore } from "./store";
 import type { PlacarEntry } from "./types";
 
@@ -46,6 +46,8 @@ export async function pedidoPut(request: Request) {
   if (!c || !c.active) return fail(404, "Esse link não vale mais. Fale com a Colombo Media.");
 
   const month = nextMonth();
+  const stale = requestMonthError(b.month, month);
+  if (stale) return fail(stale.status, stale.error);
   const now = new Date();
   const parsed = parsePedidoInput(b, {
     month,
@@ -122,9 +124,10 @@ export async function pedidoPost(request: Request) {
     let text_ = answer;
     if (budget !== null) {
       await store.updateClient(c.id, { budget, meta_auto: true, updated_at: now });
-      const m = await autoMetaNow(store, c.id, pedido.month);
+      // Grava a meta do mês corrente (a que a leitura de segunda mede); o texto diz a do mês do pedido.
+      const m = await adjustBudgetMeta(store, c.id, pedido.month);
       if (!m) return fail(400, "Esse cliente não entra na régua (sem setor, tipo de resultado ou leitura). Responda ao cliente em texto.");
-      text_ = `Verba ajustada para R$ ${nf.format(budget)}. Meta pela régua: ${nf.format(m.to)} ${c.meta_label || ""}`.trim();
+      text_ = `Verba ajustada para R$ ${nf.format(budget)}. Meta pela régua: ${nf.format(m.shown.to)} ${c.meta_label || ""}`.trim();
     }
     const saved = await store.putPedido({ ...pedido, accepted: budget !== null, answer: text_, answered_at: now });
     return json({ ok: true, pedido: saved });

@@ -54,6 +54,17 @@ export function outcomeMonths(now: Date): [string, string] {
   return [ago(1), ago(2)];
 }
 
+/**
+ * O corpo do PUT traz o mês que a página mostrava. Se ele já virou (a página abriu num mês e foi
+ * enviada no outro), nada é gravado. Sem o campo (página de antes do deploy), vale o mês do servidor.
+ */
+export function requestMonthError(raw: unknown, expected: string): { status: 400 | 409; error: string } | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(raw)) return { status: 400, error: "Mês do pedido inválido. Recarregue a página." };
+  if (raw !== expected) return { status: 409, error: "Esse mês já virou. Recarregue a página." };
+  return null;
+}
+
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 /** AAAA-MM-DD que existe no calendário. */

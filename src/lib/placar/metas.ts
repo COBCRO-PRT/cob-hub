@@ -172,18 +172,45 @@ async function writeMeta(store: PlacarStore, c: PlacarClient, m: MetaChange, sta
   });
 }
 
-/**
- * Recalcula agora a meta de um cliente pela régua, com a verba que está na ficha.
- * É o que roda quando o dono ajusta a verba a partir do pedido do cliente
- * (docs/placar-pedido-cliente.md): o pedido não vira meta, a verba é o botão.
- */
-export async function autoMetaNow(store: PlacarStore, clientId: string, month = currentMonth()): Promise<MetaChange | null> {
+const stampNow = () => new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+
+/** Calcula a meta do cliente pela régua, sem gravar. */
+async function computeMeta(store: PlacarStore, clientId: string, month: string): Promise<MetaChange | null> {
   const week = lastClosedWeek();
   const inp = await load(store, week);
   const c = inp.clients.find((x) => x.id === clientId);
   if (!c) return null;
-  const m = metaOf(inp, c, week, month, await store.listPedidos(month));
+  return metaOf(inp, c, week, month, await store.listPedidos(month));
+}
+
+/**
+ * Recalcula agora a meta de um cliente pela régua, com a verba que está na ficha.
+ * Grava a meta do mês `month` (o corrente, como o cron faria, com os dias de atendimento desse mês).
+ */
+export async function autoMetaNow(store: PlacarStore, clientId: string, month = currentMonth()): Promise<MetaChange | null> {
+  const m = await computeMeta(store, clientId, month);
   if (!m) return null;
-  await writeMeta(store, c, m, new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }));
+  const c = await store.getClient(clientId);
+  if (!c) return null;
+  await writeMeta(store, c, m, stampNow());
   return m;
+}
+
+/**
+ * É o que roda quando o dono ajusta a verba a partir do pedido do cliente
+ * (docs/placar-pedido-cliente.md): o pedido nunca vira meta, a verba é o botão.
+ * `written` é a meta do mês corrente, gravada na ficha; `shown` é a meta do mês do pedido, só
+ * calculada, para o texto da resposta ao cliente. Quando os meses coincidem, é a mesma conta.
+ */
+export async function adjustBudgetMeta(
+  store: PlacarStore,
+  clientId: string,
+  requestMonth: string,
+  current = currentMonth(),
+): Promise<{ written: MetaChange; shown: MetaChange } | null> {
+  const written = await autoMetaNow(store, clientId, current);
+  if (!written) return null;
+  if (requestMonth === current) return { written, shown: written };
+  const shown = await computeMeta(store, clientId, requestMonth);
+  return { written, shown: shown ?? written };
 }

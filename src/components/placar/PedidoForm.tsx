@@ -5,6 +5,7 @@ import { Button, Notice, Pill, Surface } from "@/components/ui";
 import { CONTROL } from "@/components/ui/field";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
+import { decText } from "@/lib/placar/score";
 import type { PlacarOutcome, WantedKind } from "@/lib/placar/types";
 import { send } from "./PlacarDialogs";
 
@@ -67,7 +68,7 @@ export function PedidoForm({
   /** Pedido já enviado neste mês, para o cliente ver o que mandou. */
   previous: { wanted: number; score: number; note: string; serviceFrom: string | null; serviceTo: string | null; wantedKind: WantedKind } | null;
 }) {
-  const [wanted, setWanted] = useState(previous ? String(previous.wanted) : "");
+  const [wanted, setWanted] = useState(previous ? decText(previous.wanted) : "");
   const [score, setScore] = useState<number | null>(previous?.score ?? null);
   const [note, setNote] = useState(previous?.note ?? "");
   const [fullMonth, setFullMonth] = useState(!previous?.serviceFrom);
@@ -110,6 +111,7 @@ export function PedidoForm({
     const err = await send("/api/placar/pedido", "PUT", {
       client,
       code,
+      month: monthKey,
       wanted_value: wanted,
       wanted_kind: saleUnit ? "business" : "result",
       score,

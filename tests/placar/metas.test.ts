@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autoMetaFor } from "../../src/lib/placar/metas";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { adjustBudgetMeta, autoMetaFor } from "../../src/lib/placar/metas";
+import { currentMonth, nextMonth } from "../../src/lib/placar/pedido-shared";
+import { addWeeks, lastClosedWeek } from "../../src/lib/placar/score";
+import { getStore, normalizePedido } from "../../src/lib/placar/store";
 import { normalizeClient, normalizeEntry } from "../../src/lib/placar/store";
 import { lad } from "./helpers";
 
@@ -45,4 +51,43 @@ test("sem meta_auto, sem verba ou sem ladder: null", () => {
   assert.equal(autoMetaFor({ ...c, meta_auto: false }, l, ctx), null);
   assert.equal(autoMetaFor({ ...c, budget: 0 }, l, ctx), null);
   assert.equal(autoMetaFor(c, undefined, ctx), null);
+});
+
+test("ajuste de verba: a meta gravada é a do mês corrente; o texto ao cliente usa o mês do pedido", async () => {
+  const file = join(tmpdir(), `placar-metas-${process.pid}-${Date.now()}.json`);
+  process.env.PLACAR_FILE = file;
+  delete process.env.PLACAR_SUPABASE_URL;
+  delete process.env.PLACAR_SUPABASE_SERVICE_KEY;
+  try {
+    const store = await getStore();
+    assert.equal(store.where, file);
+    const cur = currentMonth();
+    const next = nextMonth();
+    await store.insertClient({ ...c, id: "fake", meta_value: 50, budget: 1000 });
+    await store.putBenchmark({
+      id: "saude_conversa_meta", sector: "saude", result_kind: "conversa", platform: "meta", metric: "custo",
+      p25: 6, p50: 8, p75: 12, p90: 15, source: "teste", captured_at: null, updated_at: new Date().toISOString(),
+    });
+    const week = lastClosedWeek();
+    for (const w of [0, -1, -2, -3].map((n) => addWeeks(week, n))) {
+      await store.putEntry(normalizeEntry({ id: `fake_${w}`, client: "fake", week: w, weeks: 1, value: 30, spend: 300 }));
+    }
+    // Pedido do mês seguinte atende só de 15 a 28: 14 dias.
+    await store.putPedido(
+      normalizePedido({ id: `fake_${next}`, client: "fake", month: next, wanted_value: 400, service_from: `${next}-15`, service_to: `${next}-28` }),
+    );
+    const r = await adjustBudgetMeta(store, "fake", next, cur);
+    assert.ok(r, "cliente fake precisa estar na régua");
+    const stored = (await store.getClient("fake"))!;
+    assert.equal(stored.meta_value, r.written.to);
+    assert.equal(r.written.to > r.shown.to, true, "o mês corrente, sem pedido parcial, não encolhe como o mês do pedido");
+    assert.match(r.shown.note, /14 de \d+ dias de atendimento/);
+    assert.doesNotMatch(r.written.note, /dias de atendimento/);
+    assert.doesNotMatch(stored.meta_note, /dias de atendimento/);
+    // Mesmo mês: uma conta só.
+    const same = await adjustBudgetMeta(store, "fake", cur, cur);
+    assert.equal(same!.written, same!.shown);
+  } finally {
+    await rm(file, { force: true });
+  }
 });

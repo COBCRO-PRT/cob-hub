@@ -55,6 +55,7 @@ export function ladderRate(l: ClientLadder, roas: boolean): LadderRate | null {
 
 /** Verba que fecha a meta desejada com a taxa dada, sempre para cima, de 10 em 10. */
 export function budgetForGoal(wanted: number, rate: number): number {
+  if (!(wanted > 0)) return 0;
   // O 1e-9 evita que ruído de ponto flutuante (1600,0000000002) suba um degrau de 10.
   return Math.ceil(wanted / rate / 10 - 1e-9) * 10;
 }

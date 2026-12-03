@@ -67,3 +67,9 @@ test("challengeGoal: cobertura parcial, sem dado e taxa", () => {
   });
   assert.equal(challengeGoal({ regua: 100, sum: 900, weeks: 4, soma: false, days: 30, total: 30 }).to, 100);
 });
+
+test("budgetForGoal de meta zero ou inválida é 0, nunca -0", () => {
+  assert.ok(Object.is(budgetForGoal(0, 0.0625), 0));
+  assert.ok(Object.is(budgetForGoal(-5, 0.0625), 0));
+  assert.ok(Object.is(budgetForGoal(Number.NaN, 0.0625), 0));
+});
