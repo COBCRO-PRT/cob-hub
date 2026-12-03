@@ -72,6 +72,10 @@ export interface PlacarClient {
   budget: number | null;
   /** A meta é recalculada todo dia 1 pela escada (verba ÷ custo-alvo do próximo degrau). */
   meta_auto: boolean;
+  /** Uuid do cliente no Sentinel (coluna client_id). Nulo quando ainda não ligado. */
+  client_id: string | null;
+  /** Como o cliente chama a venda dele ("pedido", "orçamento", "matrícula"). Vazio = padrão. */
+  sale_unit: string;
   updated_at: string;
 }
 
@@ -121,6 +125,35 @@ export interface PlacarPedido {
   answer: string;
   /** O pedido virou a meta. */
   accepted: boolean;
+  /** Primeiro dia do mês em que o negócio atende, AAAA-MM-DD. Nulo = mês inteiro. */
+  service_from: string | null;
+  /** Último dia do mês em que o negócio atende, AAAA-MM-DD. Nulo = mês inteiro. */
+  service_to: string | null;
+  /** O cliente pediu na unidade do resultado (leads, conversas) ou na do negócio (vendas, pedidos). */
+  wanted_kind: WantedKind;
+}
+
+export type WantedKind = "result" | "business";
+
+/** O que aconteceu com os contatos de um mês (tabela placar_outcomes). */
+export interface PlacarOutcome {
+  /** `<client>_<AAAA-MM>`, um retorno por cliente por mês. */
+  id: string;
+  client: string;
+  /** Mês dos contatos, AAAA-MM. */
+  month: string;
+  /** Total de contatos do mês segundo o cliente. Nulo = não informou. */
+  leads_total: number | null;
+  off_profile: number;
+  no_reply: number;
+  /** Dos que não responderam, quantos o comercial nem chegou a procurar. */
+  not_reached_sales: number;
+  quote_sent: number;
+  too_expensive: number;
+  negotiating: number;
+  closed: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PlacarSnapshot {

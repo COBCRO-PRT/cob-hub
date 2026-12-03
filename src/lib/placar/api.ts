@@ -211,6 +211,8 @@ export function placarHandlers(audience: Audience) {
       ads_google: p.ads_google ?? "",
       budget: p.budget ?? null,
       meta_auto: p.meta_auto ?? false,
+      client_id: null,
+      sale_unit: "",
       updated_at: new Date().toISOString(),
     };
     const saved = await store.insertClient(client);

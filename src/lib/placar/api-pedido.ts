@@ -70,6 +70,9 @@ export async function pedidoPut(request: Request) {
     answered_at: null,
     answer: "",
     accepted: false,
+    service_from: null,
+    service_to: null,
+    wanted_kind: "result",
   };
   try {
     await store.putPedido(pedido);
