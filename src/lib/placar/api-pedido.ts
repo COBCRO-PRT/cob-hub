@@ -9,7 +9,7 @@
 import { cookies } from "next/headers";
 import { USER_COOKIE_NAME, readSession } from "@/lib/gate-pessoa";
 import { nextMonth, pedidoCode, pedidoId, unitOf } from "./pedido";
-import { entryId, lastClosedWeek } from "./score";
+import { entryId, lastClosedWeek, parseDecLoose } from "./score";
 import { autoMetaNow } from "./metas";
 import { getStore } from "./store";
 import type { PlacarEntry, PlacarPedido } from "./types";
@@ -26,12 +26,6 @@ async function body(request: Request): Promise<Record<string, unknown>> {
     return {};
   }
 }
-
-const num = (v: unknown) => {
-  if (v === null || v === undefined || v === "") return null;
-  const n = typeof v === "number" ? v : Number(String(v).replace(/\./g, "").replace(",", "."));
-  return Number.isFinite(n) ? n : NaN;
-};
 
 const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 
@@ -50,9 +44,9 @@ export async function pedidoPut(request: Request) {
   const c = await store.getClient(client);
   if (!c || !c.active) return fail(404, "Esse link não vale mais. Fale com a Colombo Media.");
 
-  const wanted = num(b.wanted_value);
+  const wanted = parseDecLoose(b.wanted_value);
   if (wanted === null || Number.isNaN(wanted) || wanted < 0) return fail(400, "Diga o resultado que você quer, em número.");
-  const score = num(b.score);
+  const score = parseDecLoose(b.score);
   if (score === null || Number.isNaN(score) || score < 0 || score > 10) return fail(400, "A nota vai de 0 a 10.");
   const note = text(b.note, 500);
 
@@ -113,7 +107,7 @@ export async function pedidoPost(request: Request) {
   if (!who) return fail(401, "Sessão expirada. Recarregue a página e entre de novo.");
   const b = await body(request);
   const id = text(b.id, 120);
-  const budget = num(b.budget);
+  const budget = parseDecLoose(b.budget);
   const answer = text(b.answer, 500);
   if (!id) return fail(400, "Falta o pedido.");
   if (budget !== null && (Number.isNaN(budget) || budget <= 0)) return fail(400, "A verba precisa ser um número maior que zero.");
@@ -130,7 +124,7 @@ export async function pedidoPost(request: Request) {
     let text_ = answer;
     if (budget !== null) {
       await store.updateClient(c.id, { budget, meta_auto: true, updated_at: now });
-      const m = await autoMetaNow(store, c.id);
+      const m = await autoMetaNow(store, c.id, pedido.month);
       if (!m) return fail(400, "Esse cliente não entra na régua (sem setor, tipo de resultado ou leitura). Responda ao cliente em texto.");
       text_ = `Verba ajustada para R$ ${nf.format(budget)}. Meta pela régua: ${nf.format(m.to)} ${c.meta_label || ""}`.trim();
     }

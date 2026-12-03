@@ -4,14 +4,17 @@
  * Todo dia 1 (cron) a meta de volume do cliente com `meta_auto` e verba prevista
  * vira verba ÷ custo-alvo do próximo degrau (ou verba × retorno-alvo, no
  * e-commerce). O alvo é o degrau acima do atual; quem está em Ouro mantém o
- * custo de Ouro e é cobrado em volume. Só roda no servidor.
+ * custo de Ouro e é cobrado em volume. A meta final é a maior entre essa régua e
+ * 120% do entregue nas últimas 4 semanas, proporcional aos dias de atendimento
+ * (regua.ts). Só roda no servidor.
  */
 import { buildLadder, fmtRead, type ClientLadder } from "./degrau";
 import { byClient } from "./jogo";
-import { ladderRate } from "./regua";
-import { addWeeks, lastClosedWeek } from "./score";
+import { currentMonth } from "./pedido-shared";
+import { baseWeek, challengeGoal, ladderRate, serviceDays } from "./regua";
+import { addWeeks, lastClosedWeek, scoreFor, weekLabel } from "./score";
 import type { PlacarStore } from "./store";
-import type { PlacarClient } from "./types";
+import type { PlacarClient, PlacarEntry, PlacarPedido } from "./types";
 
 const nf = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 
@@ -22,9 +25,28 @@ export interface MetaChange {
   to: number;
   target: string;
   note: string;
+  /** Semana base usada na janela de 4 semanas. */
+  week: string;
+  /** Meta pela régua (verba × taxa), antes do piso e dos dias. */
+  regua: number;
+  /** 120% do entregue nas 4 semanas; nulo quando não há leitura ou a meta é em taxa. */
+  floor: number | null;
+  /** A régua passou do dobro do entregue: conferir a verba do placar contra o gasto real. */
+  review: boolean;
 }
 
-export function autoMetaFor(c: PlacarClient, l: ClientLadder | undefined): MetaChange | null {
+export interface MetaContext {
+  /** Semana base da janela de 4 semanas (a última fechada, ou a anterior aos eventos no e-commerce). */
+  week: string;
+  /** Lançamentos do cliente. */
+  list: PlacarEntry[];
+  /** Dias de atendimento no mês da meta. */
+  service: { days: number; total: number };
+  /** A base andou para antes de um mês de evento: a nota avisa. */
+  shifted?: boolean;
+}
+
+export function autoMetaFor(c: PlacarClient, l: ClientLadder | undefined, ctx: MetaContext): MetaChange | null {
   if (!c.meta_auto || !c.active || c.kind !== "resultado" || !c.result_kind) return null;
   const budget = Number(c.budget);
   if (!(budget > 0) || !l) return null;
@@ -32,38 +54,100 @@ export function autoMetaFor(c: PlacarClient, l: ClientLadder | undefined): MetaC
   const r = ladderRate(l, roas);
   if (!r) return null;
   const { target: tg, now, stretch } = r;
-  const to = Math.max(1, Math.round(budget * r.rate));
+  const regua = Math.max(1, Math.round(budget * r.rate));
   const alvo = fmtRead(roas ? "roas" : "custo", tg.limit);
   const atual = now === null ? "" : fmtRead(roas ? "roas" : "custo", now);
-  const note = stretch
-    ? `Meta automática: já faz ${atual} com a verba de R$ ${nf.format(budget)}, meta 10% acima do que faz hoje`
-    : roas
+
+  const sc = scoreFor(c, ctx.week, ctx.list);
+  // Meta em taxa não tem piso em soma: o que foi entregue não se soma.
+  const soma = !(roas && c.meta_mode === "taxa");
+  const g = challengeGoal({ regua, sum: sc.sum, weeks: sc.weeks, soma, days: ctx.service.days, total: ctx.service.total });
+  const floorWins = g.floor !== null && g.delivered !== null && g.floor > regua;
+
+  let note: string;
+  let target: string;
+  if (floorWins) {
+    note = `Meta automática: entregue nas 4 semanas até ${weekLabel(ctx.week).split(" a ")[0]} (${nf.format(g.delivered!)}) +20% (${nf.format(g.floor!)}), acima da régua (${nf.format(regua)})`;
+    target = "entregue +20%";
+  } else if (stretch) {
+    note = `Meta automática: já faz ${atual} com a verba de R$ ${nf.format(budget)}, meta 10% acima do que faz hoje`;
+    target = `hoje ${atual} +10%`;
+  } else {
+    note = roas
       ? `Meta automática: verba R$ ${nf.format(budget)} × retorno-alvo ${alvo} (${tg.tier})`
       : `Meta automática: verba R$ ${nf.format(budget)} ÷ custo-alvo ${alvo} (${tg.tier})`;
-  return { client: c.id, name: c.name, from: c.meta_value, to, target: stretch ? `hoje ${atual} +10%` : `${tg.tier} ${alvo}`, note };
+    target = `${tg.tier} ${alvo}`;
+  }
+  const extra: string[] = [];
+  if (ctx.service.days < ctx.service.total) extra.push(`${ctx.service.days} de ${ctx.service.total} dias de atendimento`);
+  if (ctx.shifted) extra.push(`base sem mês de evento: 4 semanas até ${weekLabel(ctx.week)}`);
+  if (g.review) {
+    extra.push(`a régua passou do dobro do entregue (${nf.format(g.delivered ?? 0)}): conferir a verba do placar contra o gasto real`);
+  }
+  if (extra.length) note += `; ${extra.join("; ")}`;
+  return { client: c.id, name: c.name, from: c.meta_value, to: g.to, target, note, week: ctx.week, regua, floor: g.floor, review: g.review };
 }
 
 export interface MetasResult {
   week: string;
+  /** Mês da meta (AAAA-MM). */
+  month: string;
+  /** Semana base do e-commerce: anterior aos meses de evento. */
+  base: string;
   changed: MetaChange[];
   skipped: string[];
 }
 
-/** Recalcula e grava a meta dos clientes com meta automática. `dry` só calcula. */
-export async function refreshAutoMetas(store: PlacarStore, dry = false): Promise<MetasResult> {
-  const week = lastClosedWeek();
+interface Inputs {
+  clients: PlacarClient[];
+  byClient: Map<string, PlacarEntry[]>;
+  /** Escada na semana fechada (tudo, menos e-commerce). */
+  ladder: Map<string, ClientLadder>;
+  /** Escada na semana base (e-commerce). */
+  baseLadder: Map<string, ClientLadder>;
+  base: string;
+}
+
+async function load(store: PlacarStore, week: string): Promise<Inputs> {
+  const base = baseWeek(week);
   const [clients, entries, benchmarks] = await Promise.all([
     store.listClients(),
-    store.listEntries(addWeeks(week, -16)),
+    store.listEntries(addWeeks(week, -30)),
     store.listBenchmarks(),
   ]);
-  const ladder = buildLadder(clients, byClient(entries), benchmarks, week);
+  const by = byClient(entries);
+  const ladder = buildLadder(clients, by, benchmarks, week);
+  const baseLadder = base === week ? ladder : buildLadder(clients, by, benchmarks, base);
+  return { clients, byClient: by, ladder, baseLadder, base };
+}
+
+function metaOf(inp: Inputs, c: PlacarClient, week: string, month: string, pedidos: PlacarPedido[]) {
+  const p = pedidos.find((x) => x.client === c.id && x.month === month);
+  const roas = c.result_kind === "venda";
+  const w = roas ? inp.base : week;
+  return autoMetaFor(c, (roas ? inp.baseLadder : inp.ladder).get(c.id), {
+    week: w,
+    list: inp.byClient.get(c.id) ?? [],
+    service: serviceDays(month, p?.service_from ?? null, p?.service_to ?? null),
+    shifted: roas && inp.base !== week,
+  });
+}
+
+/** Recalcula e grava a meta dos clientes com meta automática. `dry` só calcula. */
+export async function refreshAutoMetas(
+  store: PlacarStore,
+  dry = false,
+  month = currentMonth(),
+  week = lastClosedWeek(),
+): Promise<MetasResult> {
+  const inp = await load(store, week);
+  const pedidos = await store.listPedidos(month);
   const changed: MetaChange[] = [];
   const skipped: string[] = [];
   const stamp = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
-  for (const c of clients) {
+  for (const c of inp.clients) {
     if (!c.meta_auto) continue;
-    const m = autoMetaFor(c, ladder.get(c.id));
+    const m = metaOf(inp, c, week, month, pedidos);
     if (!m) {
       skipped.push(c.id);
       continue;
@@ -72,7 +156,7 @@ export async function refreshAutoMetas(store: PlacarStore, dry = false): Promise
     if (dry) continue;
     await writeMeta(store, c, m, stamp);
   }
-  return { week, changed, skipped };
+  return { week, month, base: inp.base, changed, skipped };
 }
 
 async function writeMeta(store: PlacarStore, c: PlacarClient, m: MetaChange, stamp: string) {
@@ -81,7 +165,7 @@ async function writeMeta(store: PlacarStore, c: PlacarClient, m: MetaChange, sta
     meta_period: "mes",
     meta_mode: c.result_kind === "venda" && c.meta_mode === "taxa" ? "taxa" : "soma",
     meta_note: `${m.note}, ${stamp}`,
-    meta_review: false,
+    meta_review: m.review,
     updated_at: new Date().toISOString(),
   });
 }
@@ -91,17 +175,12 @@ async function writeMeta(store: PlacarStore, c: PlacarClient, m: MetaChange, sta
  * É o que roda quando o dono ajusta a verba a partir do pedido do cliente
  * (docs/placar-pedido-cliente.md): o pedido não vira meta, a verba é o botão.
  */
-export async function autoMetaNow(store: PlacarStore, clientId: string): Promise<MetaChange | null> {
+export async function autoMetaNow(store: PlacarStore, clientId: string, month = currentMonth()): Promise<MetaChange | null> {
   const week = lastClosedWeek();
-  const [clients, entries, benchmarks] = await Promise.all([
-    store.listClients(),
-    store.listEntries(addWeeks(week, -16)),
-    store.listBenchmarks(),
-  ]);
-  const c = clients.find((x) => x.id === clientId);
+  const inp = await load(store, week);
+  const c = inp.clients.find((x) => x.id === clientId);
   if (!c) return null;
-  const ladder = buildLadder(clients, byClient(entries), benchmarks, week);
-  const m = autoMetaFor(c, ladder.get(c.id));
+  const m = metaOf(inp, c, week, month, await store.listPedidos(month));
   if (!m) return null;
   await writeMeta(store, c, m, new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }));
   return m;
