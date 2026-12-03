@@ -65,7 +65,8 @@ regra da skill google-ads-cob). Quando o teto é menor que o degrau, o teto mand
 - **Meta automática** (04/11): cliente com `meta_auto` e `budget` (verba mensal prevista, Meta + Google) tem a meta
   de volume recalculada todo dia 1 (`/api/placar/cron/metas`, Vercel Cron 09h BRT): verba ÷ custo-alvo do próximo
   degrau acima do atual (venda: verba × retorno-alvo). Quem está em Ouro mira o próprio Ouro. A nota de meta diz a
-  conta feita e a data; `meta_review` volta a falso. `?dry=1` só calcula.
+  conta feita e a data; `meta_review` recebe o resultado da conta (acende quando a régua passa do dobro do entregue,
+  veja "Metas desafiadoras"). `?dry=1` só calcula.
 - **Piso da meta automática** (11/11, pedido do Matheus: "metas desafiadoras, coerentes e de empresa séria"): a meta
   nunca fica abaixo do que o cliente já faz com a verba, mais 10% (verba ÷ custo atual × 1,1; venda: verba × retorno
   atual × 1,1). Antes, quem já custava menos que o Ouro ganhava meta pelo custo do Ouro e batia a meta sem esforço
@@ -76,6 +77,84 @@ regra da skill google-ads-cob). Quando o teto é menor que o degrau, o teto mand
   dono assumiu com o cliente (Cave Antiga R$ 12.500, Brisa loja R$ 18.000).
 - A escada recalcula a cada trimestre junto com os Rocks. No meio do trimestre a referência não muda.
 - A meta do trimestre de cada cliente é **subir um degrau**. Quem está em Ouro é cobrado em volume.
+
+## Metas desafiadoras (03/12/2026)
+
+Pedido do Matheus em 02 e 03/12/2026. A meta do dia 1 deixa de ser só a régua: nunca fica abaixo do que o cliente
+entregou nas últimas 4 semanas mais 20%. Código em `src/lib/placar/regua.ts` (regra pura) e
+`src/lib/placar/metas.ts` (cron, nota e semana base).
+
+Constantes (`regua.ts`):
+
+| Constante | Valor | O que faz |
+|---|---|---|
+| `STRETCH` | 1,1 | Quem já faz melhor que o degrau mirado recebe meta 10% acima do que faz hoje (a régua) |
+| `CAP` | 1,5 | A régua sobe no máximo 50% sobre o que o cliente faz hoje com a verba |
+| `CHALLENGE` | 1,2 | O piso desafiador: 20% acima do entregue nas 4 semanas |
+| `REVIEW_RATIO` | 2 | Régua acima de 2x o entregue acende "meta a revisar" |
+| `EVENT_MONTHS` | maio e novembro (5 e 11) | Meses de evento (Dia das Mães e Black Friday) |
+
+**A regra.** A meta do mês é o maior entre a régua e o piso, proporcional aos dias de atendimento:
+
+- Régua = `round(verba × taxa)` da escada, com `STRETCH` e `CAP` (`ladderRate`), no mínimo 1.
+- Entregue = soma dos resultados das semanas com leitura na janela de 4 semanas, levada a 4 semanas
+  (`soma × 4 ÷ semanas com leitura`). Piso = `round(entregue × CHALLENGE)`.
+- Meta = `max(1, round(max(régua, piso) × dias ÷ total))`.
+- Meta de e-commerce em taxa (`meta_mode = taxa`) não tem piso: o que foi entregue não se soma. Sem leitura na janela
+  também não há piso, e vale a régua.
+- A janela termina no domingo da semana base (a última semana fechada; no e-commerce, veja abaixo).
+
+**Semana base do e-commerce.** Cliente de venda (ROAS) não usa a janela de um mês de evento: a semana base volta uma
+semana por vez até que nenhuma das 4 semanas da janela caia em maio ou novembro (`baseWeek`, no máximo 26 voltas).
+Uma semana pertence ao mês da sua quinta-feira (`isEventWeek`). A escada do e-commerce também é lida nessa semana
+base. Os outros tipos de resultado usam a última semana fechada.
+
+**Dias de atendimento.** O pedido do mês pode trazer um intervalo de atendimento (`service_from`, `service_to`,
+veja docs/placar-pedido-cliente.md). A meta é multiplicada por `dias ÷ total` do mês (`serviceDays`); datas fora do
+mês são recortadas, e sem datas vale o mês inteiro.
+
+**Meta a revisar.** Quando a régua passa de `REVIEW_RATIO` vezes o entregue, quase sempre a verba do placar está
+maior que o gasto real. O cron continua gravando o número (a régua ou o piso, o que vencer) e marca `meta_review`
+na ficha; o número não muda por causa da marca. O entregue usado na conta é o das 4 semanas, sem o desconto dos dias.
+
+**A nota que o cron grava.** `meta_note` = texto abaixo, depois `, <data de hoje em São Paulo>`. A parte da regra
+diz quem venceu:
+
+- Piso venceu: "Meta automática: entregue nas 4 semanas até DD/MM (N) +20% (F), acima da régua (R)". DD/MM é o
+  último dia da janela, o domingo da semana base.
+- Régua com `STRETCH`: "Meta automática: já faz X com a verba de R$ V, meta 10% acima do que faz hoje".
+- Régua pelo degrau: "Meta automática: verba R$ V × retorno-alvo X (degrau)" (venda) ou
+  "verba R$ V ÷ custo-alvo X (degrau)".
+
+Depois vêm, separados por "; " e nesta ordem, só os que se aplicam: "D de T dias de atendimento", "base sem mês de
+evento: 4 semanas até DD/MM" (a base andou para trás) e, por último, "a régua passou do dobro do entregue (N):
+conferir a verba do placar contra o gasto real".
+
+**Dry-run.** `scripts/metas-dry-run.ts` calcula o que o cron escreveria e nunca grava nem fala com o banco. Lê
+`clients.json`, `entries.json`, `benchmarks.json` e `pedidos.json` de uma pasta (cada um como lista ou como
+`{ rows: [...] }`; dumps só de leitura, fora do repo, porque têm dado de cliente). Comando (Deno):
+
+```
+deno run --unstable-sloppy-imports --no-config --allow-read --allow-env scripts/metas-dry-run.ts <pasta> [AAAA-MM] [segunda-fechada]
+```
+
+Sem mês e semana, usa o mês corrente e a última semana fechada. Imprime, por cliente: meta de e a meta para, semana
+base, REVISAR, régua, piso e nota; depois lista os clientes de resultado ativos com `meta_auto` desligado, que o
+cron não mexe. O mesmo cálculo roda no servidor em `/api/placar/cron/metas?dry=1` (com `&mes=AAAA-MM` para simular
+outro mês, só com `dry=1`).
+
+**Dezembro de 2026.** O Matheus definiu 22 metas à mão em 03/12 com esta regra. O código reproduz exatamente as 21
+que não tinham exceção. A exceção conhecida é a brisa-esportes: o código dá cerca de R$ 55,7 mil, a partir da semana
+base 2026-10-26, com a marca de revisão; o valor à mão foi 17.122, por decisão dele. Na simulação de dezembro quatro
+clientes saíram marcados para revisão: brisa-esportes, klein, azua e cia-das-agulhas.
+
+**Em aberto (decisões do Matheus, em 03/12/2026).**
+
+- O cron deve manter a meta anterior quando a marca de revisão acende? Hoje ele grava o número da conta e marca.
+- Dezembro conta como mês de evento no e-commerce? Hoje `EVENT_MONTHS` tem só maio e novembro.
+- cave-antiga e lestate estão com `meta_auto` ligado: o cron de janeiro recalcula as metas que foram definidas à mão.
+- A contagem de leads do Google na função `placar-pull` do Sentinel soma toda conversão da conta (inclusive as de
+  direção), o que infla o entregue-base dos clientes de Google e, com ele, o piso.
 
 ## No jogo
 
