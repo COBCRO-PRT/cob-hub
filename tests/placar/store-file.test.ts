@@ -53,4 +53,7 @@ test("gravação no Supabase não leva client_id nem sale_unit vazio", () => {
   assert.equal(row.id, "klein");
   assert.equal((clientWriteRow({ ...c, sale_unit: "pedido" }) as Record<string, unknown>).sale_unit, "pedido");
   assert.deepEqual(clientWriteRow({ meta_value: 5 }), { meta_value: 5 });
+  // Patch: "" é limpar de propósito, a chave fica; client_id continua de fora.
+  const patch = clientWriteRow({ sale_unit: "", client_id: "x" }, { patch: true }) as Record<string, unknown>;
+  assert.deepEqual(patch, { sale_unit: "" });
 });
